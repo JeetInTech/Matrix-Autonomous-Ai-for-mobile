@@ -51,6 +51,18 @@ object FastOfflineCommandRouter {
         """^(?:what(?:'s|\s+is)\s+(?:today'?s\s+date|the\s+date(?:\s+today)?)|what\s+day\s+is\s+it)[\.\!\?]*$""",
         RegexOption.IGNORE_CASE
     )
+    private val lockScreenPattern = Regex(
+        """^(?:lock(?:\s+(?:my|the))?\s*(?:phone|screen|device)?|turn\s+off\s+(?:the\s+)?screen|screen\s+off)[\.\!\?]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val muteDeafenPattern = Regex(
+        """^(?:mute(?:\s+yourself)?|shut\s+up|shut|be\s+quiet|go\s+silent|deafen(?:\s+yourself)?|stop\s+listening)[\.\!\?]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val shutdownPattern = Regex(
+        """^(?:shut\s*down(?:\s+(?:matrix|mat|yourself|everything))?|turn\s+off(?:\s+(?:matrix|mat|yourself))?|power\s+off(?:\s+(?:matrix|mat))?)[\.\!\?]*$""",
+        RegexOption.IGNORE_CASE
+    )
 
     private val reservedOpenTargets = setOf(
         "clipboard", "wifi", "wi-fi", "bluetooth", "flash", "flashlight", "torch",
@@ -74,6 +86,28 @@ object FastOfflineCommandRouter {
 
         // Multi-step commands go to the full planner.
         if (compoundJoiner.containsMatchIn(cleaned)) return null
+
+        if (muteDeafenPattern.matches(cleaned)) {
+            return FastResult.DirectAction(
+                action = "MUTE_DEAFEN",
+                params = emptyMap(),
+                spokenAck = "Muting and deafening now, Sir."
+            )
+        }
+        if (shutdownPattern.matches(cleaned)) {
+            return FastResult.DirectAction(
+                action = "MATRIX_SHUTDOWN",
+                params = emptyMap(),
+                spokenAck = "Shutting down Matrix, Sir."
+            )
+        }
+        if (lockScreenPattern.matches(cleaned)) {
+            return FastResult.DirectAction(
+                action = "LOCK_SCREEN",
+                params = emptyMap(),
+                spokenAck = "Yes, Sir. Locking your phone."
+            )
+        }
 
         callPattern.matchEntire(cleaned)?.let { m ->
             val contact = m.groupValues[1].trim()

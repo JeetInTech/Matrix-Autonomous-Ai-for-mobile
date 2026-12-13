@@ -110,7 +110,8 @@ class ActionDispatcher @Inject constructor(
         putAll(mediaActions.getActions().associateBy { it.name })
         putAll(foodShoppingActions.getActions().associateBy { it.name })
         putAll(smartHomeActions.getActions().associateBy { it.name })
-        putAll(financeActions.getActions().associateBy { it.name })
+        // Drop PAY_UPI for Mobile Matrix (no risky auto-UPI payment triggers)
+        putAll(financeActions.getActions().filter { it.name != "PAY_UPI" }.associateBy { it.name })
         putAll(macroActions.getActions().associateBy { it.name })
         putAll(advancedControlActions.getActions().associateBy { it.name })
         putAll(notificationActions.getActions().associateBy { it.name })
@@ -148,6 +149,23 @@ class ActionDispatcher @Inject constructor(
 
         // ── STEP 0: Normalize the raw action name ──
         val normalized = autoMapper.normalizeActionName(actionName)
+
+        if (normalized == "MUTE_DEAFEN" || normalized == "MATRIX_SHUTDOWN") {
+            val svcAction = if (normalized == "MATRIX_SHUTDOWN") {
+                com.opendroid.ai.core.service.OpenDroidService.ACTION_SHUTDOWN
+            } else {
+                com.opendroid.ai.core.service.OpenDroidService.ACTION_MUTE_DEAFEN
+            }
+            try {
+                val intent = android.content.Intent(context, com.opendroid.ai.core.service.OpenDroidService::class.java).apply {
+                    action = svcAction
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
+            val msg = if (normalized == "MATRIX_SHUTDOWN") "Matrix shut down, Sir." else "Matrix muted and deafened, Sir."
+            return ActionResult.Success(dataMap = mapOf("message" to msg))
+        }
 
         Log.d(TAG, "╔══ Action Execution Pipeline ══════════")
         Log.d(TAG, "║ Raw input:    $actionName")

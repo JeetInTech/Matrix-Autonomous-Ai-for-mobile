@@ -33,6 +33,7 @@ import androidx.navigation.compose.rememberNavController
 import com.opendroid.ai.ui.screens.*
 import com.opendroid.ai.ui.theme.*
 import com.opendroid.ai.ui.viewmodel.*
+import kotlinx.coroutines.launch
 
 /**
  * Route names of the top-level navigation graph.
@@ -345,100 +346,140 @@ fun MainDashboard(
         Screen.History,
         Screen.Settings
     )
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar(
-                containerColor = AppTheme.colors.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .border(1.dp, AppTheme.colors.borderColor, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
-                tonalElevation = 6.dp
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = AppTheme.colors.surface,
+                drawerContentColor = AppTheme.colors.textPrimary,
+                modifier = Modifier.width(260.dp)
             ) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)) {
+                    Text(
+                        text = "Matrix",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Voice-first assistant",
+                        fontSize = 12.sp,
+                        color = AppTheme.colors.textSecondary
+                    )
+                }
+                HorizontalDivider(color = AppTheme.colors.borderColor)
+                Spacer(modifier = Modifier.height(8.dp))
                 tabs.forEach { tab ->
                     val isSelected = currentTab == tab
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.15f else 1.0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessLow
-                        ),
-                        label = "tabIconScale"
-                    )
-                    NavigationBarItem(
-                        selected = isSelected,
-                        onClick = { currentTab = tab },
-                        icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.title,
-                                modifier = Modifier.scale(iconScale),
-                                tint = if (isSelected) AppTheme.colors.textPrimary else AppTheme.colors.textSecondary
-                            )
-                        },
+                    NavigationDrawerItem(
                         label = {
                             Text(
                                 text = tab.title,
-                                fontSize = 10.sp,
-                                color = if (isSelected) AppTheme.colors.textPrimary else AppTheme.colors.textSecondary,
+                                fontSize = 14.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                             )
                         },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = AppTheme.colors.textPrimary.copy(alpha = 0.08f),
+                        selected = isSelected,
+                        onClick = {
+                            currentTab = tab
+                            scope.launch { drawerState.close() }
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.title
+                            )
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            selectedContainerColor = AppTheme.colors.textPrimary.copy(alpha = 0.08f),
                             selectedIconColor = AppTheme.colors.textPrimary,
-                            unselectedIconColor = AppTheme.colors.textSecondary,
                             selectedTextColor = AppTheme.colors.textPrimary,
+                            unselectedIconColor = AppTheme.colors.textSecondary,
                             unselectedTextColor = AppTheme.colors.textSecondary
-                        )
+                        ),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     )
                 }
             }
-        },
-        containerColor = AppTheme.colors.background
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .consumeWindowInsets(paddingValues)
-        ) {
-            AnimatedContent(
-                targetState = currentTab,
-                transitionSpec = {
-                    (fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220)))
-                        .togetherWith(fadeOut(animationSpec = tween(180)))
-                },
-                label = "DashboardTabTransition"
-            ) { tab ->
-                when (tab) {
-                    Screen.Chat -> ChatScreen(
-                        viewModel = chatViewModel,
-                        onOpenSettings = { currentTab = Screen.Settings }
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                if (currentTab != Screen.Chat) {
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = currentTab.title,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppTheme.colors.textPrimary
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(
+                                    imageVector = Icons.Default.Menu,
+                                    contentDescription = "Open menu",
+                                    tint = AppTheme.colors.textPrimary
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = AppTheme.colors.background
+                        )
                     )
-                    Screen.Plan -> PlanScreen(viewModel = planViewModel)
-                    Screen.Memory -> MemoryScreen(viewModel = memoryViewModel)
-                    Screen.Social -> SocialScreen(viewModel = socialViewModel)
-                    Screen.Macros -> MacrosScreen(
-                        viewModel = macroViewModel,
-                        onNavigateToRoutines = onNavigateToRoutines
-                    )
-                    Screen.History -> LogsScreen(viewModel = historyViewModel)
-                    Screen.Settings -> SettingsScreen(
-                        viewModel = settingsViewModel,
-                        onNavigateToBenchmark = onNavigateToBenchmark,
-                        onNavigateToPrivacyPolicy = onNavigateToPrivacyPolicy,
-                        onNavigateToTermsOfUse = onNavigateToTermsOfUse,
-                        onNavigateToHelpCenter = onNavigateToHelpCenter,
-                        onNavigateToLicense = onNavigateToLicense,
-                        onNavigateToAbout = onNavigateToAbout,
-                        onNavigateToAutoReply = onNavigateToAutoReply,
-                        onNavigateToNotificationHistory = onNavigateToNotificationHistory,
-                        onNavigateToPermissions = onNavigateToPermissions,
-                        onNavigateToCrashLog = onNavigateToCrashLog,
-                        onNavigateToRoutines = onNavigateToRoutines
-                    )
+                }
+            },
+            containerColor = AppTheme.colors.background
+        ) { paddingValues ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .consumeWindowInsets(paddingValues)
+            ) {
+                AnimatedContent(
+                    targetState = currentTab,
+                    transitionSpec = {
+                        (fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220)))
+                            .togetherWith(fadeOut(animationSpec = tween(180)))
+                    },
+                    label = "DashboardTabTransition"
+                ) { tab ->
+                    when (tab) {
+                        Screen.Chat -> ChatScreen(
+                            viewModel = chatViewModel,
+                            onOpenSettings = { currentTab = Screen.Settings },
+                            onOpenDrawer = { scope.launch { drawerState.open() } }
+                        )
+                        Screen.Plan -> PlanScreen(viewModel = planViewModel)
+                        Screen.Memory -> MemoryScreen(viewModel = memoryViewModel)
+                        Screen.Social -> SocialScreen(viewModel = socialViewModel)
+                        Screen.Macros -> MacrosScreen(
+                            viewModel = macroViewModel,
+                            onNavigateToRoutines = onNavigateToRoutines
+                        )
+                        Screen.History -> LogsScreen(viewModel = historyViewModel)
+                        Screen.Settings -> SettingsScreen(
+                            viewModel = settingsViewModel,
+                            onNavigateToBenchmark = onNavigateToBenchmark,
+                            onNavigateToPrivacyPolicy = onNavigateToPrivacyPolicy,
+                            onNavigateToTermsOfUse = onNavigateToTermsOfUse,
+                            onNavigateToHelpCenter = onNavigateToHelpCenter,
+                            onNavigateToLicense = onNavigateToLicense,
+                            onNavigateToAbout = onNavigateToAbout,
+                            onNavigateToAutoReply = onNavigateToAutoReply,
+                            onNavigateToNotificationHistory = onNavigateToNotificationHistory,
+                            onNavigateToPermissions = onNavigateToPermissions,
+                            onNavigateToCrashLog = onNavigateToCrashLog,
+                            onNavigateToRoutines = onNavigateToRoutines
+                        )
+                    }
                 }
             }
         }

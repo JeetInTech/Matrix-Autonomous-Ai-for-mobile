@@ -332,4 +332,17 @@ class ChatViewModel(
             }
         }
     }
+
+    fun startLiveVoiceIfIdle(onFallbackMessage: (String) -> Unit = {}) {
+        val client = geminiLiveVoiceClient ?: return
+        if (!client.isActive()) {
+            client.startSession { reason ->
+                onFallbackMessage("$reason — switching to Kokoro/Offline backup, Sir.")
+            }
+        }
+    }
+
+    fun muteAndDeafenVoice() {
+        geminiLiveVoiceClient?.stopSession()
+    }
 }

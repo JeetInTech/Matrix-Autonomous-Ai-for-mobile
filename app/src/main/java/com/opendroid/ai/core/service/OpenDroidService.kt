@@ -13,6 +13,7 @@ import com.opendroid.ai.core.agent.AgentState
 import com.opendroid.ai.core.agent.PlanApprovalSummary
 import com.opendroid.ai.core.voice.ApprovalListenGate
 import com.opendroid.ai.core.voice.GeminiLiveVoiceClient
+import com.opendroid.ai.core.voice.SpeakerVerificationEngine
 import com.opendroid.ai.core.voice.SpeechRecognitionEngine
 import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.core.voice.VoiceApprovalIntent
@@ -46,6 +47,9 @@ class OpenDroidService : Service() {
     @Inject
     lateinit var geminiLiveVoiceClient: GeminiLiveVoiceClient
 
+    @Inject
+    lateinit var speakerVerificationEngine: SpeakerVerificationEngine
+
     private lateinit var wakeWordDetector: WakeWordDetector
     private lateinit var speechRecognitionEngine: SpeechRecognitionEngine
     private lateinit var textToSpeechEngine: TextToSpeechEngine
@@ -60,6 +64,8 @@ class OpenDroidService : Service() {
         const val ACTION_TRIGGER_RECORD = "com.opendroid.ai.action.TRIGGER_RECORD"
         const val ACTION_START_LIVE_VOICE = "com.opendroid.ai.action.START_LIVE_VOICE"
         const val ACTION_STOP_LIVE_VOICE = "com.opendroid.ai.action.STOP_LIVE_VOICE"
+        const val ACTION_MUTE_DEAFEN = "com.opendroid.ai.action.MUTE_DEAFEN"
+        const val ACTION_SHUTDOWN = "com.opendroid.ai.action.SHUTDOWN"
         private const val CHANNEL_ID = "matrix_channel"
         private const val NOTIFICATION_ID = 2024
         
@@ -172,11 +178,26 @@ class OpenDroidService : Service() {
 
     private fun startWakeWordDetection() {
         wakeWordDetector.startListening {
-            // 1st choice: Google Gemini Live API -> automatic backup: Local STT + Kokoro TTS
             wakeWordDetector.stopListening()
-            geminiLiveVoiceClient.startSession { _ ->
-                textToSpeechEngine.speak("Yes, Sir?")
-                startListeningForQuery()
+            if (speakerVerificationEngine.shouldGateWakeWord()) {
+                serviceScope.launch {
+                    val verification = speakerVerificationEngine.verifyLiveSpeechWindow()
+                    if (!verification.matched) {
+                        android.util.Log.d("OpenDroidService", "Ignored wake word: ${verification.reason}")
+                        if (!showFloatingButton) startWakeWordDetection()
+                        return@launch
+                    }
+                    geminiLiveVoiceClient.startSession { _ ->
+                        textToSpeechEngine.speak("Yes, Sir?")
+                        startListeningForQuery()
+                    }
+                }
+            } else {
+                // 1st choice: Google Gemini Live API -> automatic backup: Local STT + Kokoro TTS
+                geminiLiveVoiceClient.startSession { _ ->
+                    textToSpeechEngine.speak("Yes, Sir?")
+                    startListeningForQuery()
+                }
             }
         }
     }
@@ -247,6 +268,20 @@ class OpenDroidService : Service() {
             ACTION_STOP_LIVE_VOICE -> {
                 geminiLiveVoiceClient.stopSession()
                 if (!showFloatingButton) startWakeWordDetection()
+            }
+            ACTION_MUTE_DEAFEN -> {
+                geminiLiveVoiceClient.stopSession()
+                textToSpeechEngine.stop()
+                wakeWordDetector.stopListening()
+                agentLoop.setAgentState(AgentState.Idle)
+            }
+            ACTION_SHUTDOWN -> {
+                geminiLiveVoiceClient.stopSession()
+                textToSpeechEngine.stop()
+                wakeWordDetector.stopListening()
+                agentLoop.setAgentState(AgentState.Idle)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
             }
         }
         return START_STICKY

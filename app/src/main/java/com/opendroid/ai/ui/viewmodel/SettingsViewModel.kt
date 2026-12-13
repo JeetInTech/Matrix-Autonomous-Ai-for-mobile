@@ -87,6 +87,16 @@ class SettingsViewModel @Inject constructor(
     private val _kokoroDownloadStatus = MutableStateFlow<String?>(null)
     val kokoroDownloadStatus: StateFlow<String?> = _kokoroDownloadStatus.asStateFlow()
 
+    private val speakerVerificationEngine by lazy {
+        com.opendroid.ai.core.voice.SpeakerVerificationEngine(context)
+    }
+    val voiceprintStatus: StateFlow<com.opendroid.ai.core.voice.SpeakerVerificationEngine.VoiceprintStatus> =
+        speakerVerificationEngine.statusFlow
+    private val _voiceprintActionStatus = MutableStateFlow<String?>(null)
+    val voiceprintActionStatus: StateFlow<String?> = _voiceprintActionStatus.asStateFlow()
+    private val _isRecordingVoiceprint = MutableStateFlow(false)
+    val isRecordingVoiceprint: StateFlow<Boolean> = _isRecordingVoiceprint.asStateFlow()
+
     private val _llmConfig = MutableStateFlow(LLMConfig())
     val llmConfig: StateFlow<LLMConfig> = _llmConfig
 
@@ -962,6 +972,31 @@ class SettingsViewModel @Inject constructor(
             _kokoroReady.value = kokoroEngine.isReady()
             _kokoroDownloadStatus.value = if (ok) "Kokoro offline voice pack ready" else "Download failed — check network"
         }
+    }
+
+    fun recordVoiceprintSample() {
+        if (_isRecordingVoiceprint.value) return
+        viewModelScope.launch {
+            _isRecordingVoiceprint.value = true
+            _voiceprintActionStatus.value = "Listening... speak naturally for ~2.5s"
+            val result = speakerVerificationEngine.recordAndEnrollSample()
+            _voiceprintActionStatus.value = result.message
+            _isRecordingVoiceprint.value = false
+        }
+    }
+
+    fun setVoiceprintEnabled(enabled: Boolean) {
+        speakerVerificationEngine.setEnabled(enabled)
+        _voiceprintActionStatus.value = if (enabled) {
+            "My-Voice-Only lock enabled"
+        } else {
+            "My-Voice-Only lock paused"
+        }
+    }
+
+    fun resetVoiceprint() {
+        speakerVerificationEngine.clearVoiceprint()
+        _voiceprintActionStatus.value = "Voiceprint cleared"
     }
 
     fun applyRecommendedMatrixFallbacks() {

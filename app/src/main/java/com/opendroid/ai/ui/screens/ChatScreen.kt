@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
@@ -37,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,7 +79,8 @@ import java.util.Locale
 fun ChatScreen(
     viewModel: ChatViewModel,
     modifier: Modifier = Modifier,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    onOpenDrawer: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -205,15 +208,22 @@ fun ChatScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = "Open menu",
+                            tint = TextPrimary
+                        )
+                    }
+                },
                 title = {
                     Column {
                         Text(
-                            text = "MOBILE MATRIX",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentNeonGreen,
-                            fontSize = 19.sp,
-                            letterSpacing = 2.sp
+                            text = "Matrix",
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary,
+                            fontSize = 18.sp
                         )
                         AgentStatusSubtitle(visibleAgentState, runningElsewhere)
                     }
@@ -369,85 +379,145 @@ fun ChatScreen(
                     .fillMaxSize()
                     .padding(bottom = 80.dp)
             ) {
-                // Matrix Live Voice Neural Strip (Gemini Live 1st choice -> Kokoro backup)
+                // Minimal Pulsing 3D Sphere Orb (App open -> voice open; tap orb = mute/deafen, tap again = unmute)
+                var isMutedDeafened by remember { mutableStateOf(false) }
                 val liveActive = liveVoiceState in setOf(
                     GeminiLiveVoiceClient.LiveState.CONNECTING,
                     GeminiLiveVoiceClient.LiveState.LISTENING,
                     GeminiLiveVoiceClient.LiveState.SPEAKING,
                     GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION
                 )
-                val liveColor = when (liveVoiceState) {
-                    GeminiLiveVoiceClient.LiveState.SPEAKING -> AccentCyan
-                    GeminiLiveVoiceClient.LiveState.LISTENING -> AccentNeonGreen
-                    GeminiLiveVoiceClient.LiveState.CONNECTING,
-                    GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> AccentOrange
-                    GeminiLiveVoiceClient.LiveState.FALLBACK -> AccentOrange
-                    GeminiLiveVoiceClient.LiveState.IDLE -> TextSecondary
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CardBackground)
-                        .border(1.dp, liveColor.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-                        .clickable {
-                            val audioPerm = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO
-                            )
-                            if (audioPerm == PackageManager.PERMISSION_GRANTED) {
-                                viewModel.toggleLiveVoice { fallbackMsg ->
-                                    voiceError = fallbackMsg
-                                }
-                            } else {
-                                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = if (liveActive) Icons.Default.Stop else Icons.Default.GraphicEq,
-                            contentDescription = "Matrix Live Voice",
-                            tint = liveColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = when (liveVoiceState) {
-                                    GeminiLiveVoiceClient.LiveState.CONNECTING -> "MATRIX LIVE • CONNECTING..."
-                                    GeminiLiveVoiceClient.LiveState.LISTENING -> "MATRIX LIVE • LISTENING, SIR"
-                                    GeminiLiveVoiceClient.LiveState.SPEAKING -> "MATRIX LIVE • SPEAKING"
-                                    GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> "MATRIX LIVE • EXECUTING"
-                                    GeminiLiveVoiceClient.LiveState.FALLBACK -> "BACKUP VOICE • KOKORO / OFFLINE"
-                                    GeminiLiveVoiceClient.LiveState.IDLE -> "TAP FOR MATRIX LIVE (GEMINI)"
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = if (liveActive) liveColor else TextPrimary
-                            )
-                            Text(
-                                text = liveVoiceTranscript.ifBlank {
-                                    "1st: Gemini Live • Backup: Kokoro ONNX + LiteRT-LM"
-                                },
-                                fontSize = 10.sp,
-                                color = TextSecondary,
-                                maxLines = 1
-                            )
+
+                // App opens -> voice opens automatically
+                LaunchedEffect(Unit) {
+                    val audioPerm = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    )
+                    if (audioPerm == PackageManager.PERMISSION_GRANTED && !isMutedDeafened) {
+                        viewModel.startLiveVoiceIfIdle { fallbackMsg ->
+                            voiceError = fallbackMsg
                         }
                     }
-                    Text(
-                        text = if (liveActive) "END" else "LIVE",
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = if (liveActive) AccentRed else AccentNeonGreen
+                }
+
+                val toggleMuteDeafen: () -> Unit = {
+                    val audioPerm = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
                     )
+                    if (audioPerm != PackageManager.PERMISSION_GRANTED) {
+                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else if (!isMutedDeafened) {
+                        isMutedDeafened = true
+                        viewModel.muteAndDeafenVoice()
+                        try {
+                            context.startService(
+                                android.content.Intent(context, com.opendroid.ai.core.service.OpenDroidService::class.java).apply {
+                                    action = com.opendroid.ai.core.service.OpenDroidService.ACTION_MUTE_DEAFEN
+                                }
+                            )
+                        } catch (_: Exception) {
+                        }
+                    } else {
+                        isMutedDeafened = false
+                        viewModel.startLiveVoiceIfIdle { fallbackMsg ->
+                            voiceError = fallbackMsg
+                        }
+                    }
+                }
+
+                val orbTransition = rememberInfiniteTransition(label = "orbPulse")
+                val orbPulse by orbTransition.animateFloat(
+                    initialValue = 0.94f,
+                    targetValue = when {
+                        isMutedDeafened -> 0.96f
+                        liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> 1.18f
+                        liveVoiceState == GeminiLiveVoiceClient.LiveState.LISTENING -> 1.10f
+                        liveVoiceState == GeminiLiveVoiceClient.LiveState.CONNECTING ||
+                            liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> 1.07f
+                        else -> 1.02f
+                    },
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(
+                            durationMillis = when {
+                                isMutedDeafened -> 2600
+                                liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> 550
+                                liveActive -> 900
+                                else -> 1800
+                            },
+                            easing = FastOutSlowInEasing
+                        ),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "orbScale"
+                )
+
+                val sphereHighlight = TextPrimary
+                val sphereMid = TextSecondary.copy(alpha = if (isMutedDeafened) 0.25f else 0.55f)
+                val sphereShadow = CardBackground
+
+                if (history.isNotEmpty()) {
+                    // Compact pulsing sphere bar when chat has messages
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(CardBackground)
+                            .border(1.dp, if (isMutedDeafened) BorderColor else TextPrimary.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
+                            .clickable(onClick = toggleMuteDeafen)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .scale(orbPulse)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(sphereHighlight, sphereMid, sphereShadow),
+                                            center = Offset(18f, 16f),
+                                            radius = 48f
+                                        )
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = when {
+                                        isMutedDeafened -> "Muted"
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.CONNECTING -> "Connecting..."
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.LISTENING -> "Listening, Sir"
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> "Speaking"
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> "Working..."
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.FALLBACK -> "Offline Voice"
+                                        else -> "Listening, Sir"
+                                    },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isMutedDeafened) TextSecondary else TextPrimary
+                                )
+                                if (liveVoiceTranscript.isNotBlank() && !isMutedDeafened) {
+                                    Text(
+                                        text = liveVoiceTranscript,
+                                        fontSize = 11.sp,
+                                        color = TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = if (isMutedDeafened) "Unmute" else "Mute",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isMutedDeafened) TextPrimary else TextSecondary
+                        )
+                    }
                 }
 
                 // Messages List
@@ -465,31 +535,71 @@ fun ChatScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(CardBackground)
-                                    .border(1.dp, AccentNeonGreen.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(top = 96.dp, bottom = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(20.dp)
                             ) {
+                                // Whole pulsing 3D sphere (no icon, no waves, tap to mute/unmute)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(164.dp)
+                                        .scale(orbPulse)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = toggleMuteDeafen)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(164.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.radialGradient(
+                                                    colors = listOf(
+                                                        TextPrimary.copy(alpha = if (isMutedDeafened) 0.06f else 0.18f),
+                                                        Color.Transparent
+                                                    )
+                                                )
+                                            )
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(116.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.radialGradient(
+                                                    colors = if (isMutedDeafened) {
+                                                        listOf(TextSecondary.copy(alpha = 0.45f), CardBackground, DarkBackground)
+                                                    } else {
+                                                        listOf(sphereHighlight, sphereMid, DarkBackground)
+                                                    },
+                                                    center = Offset(72f, 64f),
+                                                    radius = 210f
+                                                )
+                                            )
+                                    )
+                                }
+
                                 Text(
-                                    text = "At your service, Sir.",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AccentNeonGreen
+                                    text = when {
+                                        isMutedDeafened -> "Muted • Tap sphere to unmute"
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.CONNECTING -> "Connecting, Sir..."
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.LISTENING -> "Listening, Sir"
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> "Speaking"
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> "Working..."
+                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.FALLBACK -> "Offline Voice Active"
+                                        else -> "Voice Active"
+                                    },
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isMutedDeafened) TextSecondary else TextPrimary
                                 )
-                                Text(
-                                    text = "I am Matrix (Mat). Say \"Hey Matrix\" or \"Mat\", tap LIVE above for Gemini Live voice, or try a quick command:",
-                                    fontSize = 13.sp,
-                                    color = TextSecondary,
-                                    lineHeight = 18.sp
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("What time is it?", "Turn on flashlight", "Open WhatsApp").forEach { quick ->
-                                        AssistChip(
-                                            onClick = { viewModel.sendMessage(quick, context) },
-                                            label = { Text(quick, fontSize = 11.sp) }
-                                        )
-                                    }
+                                if (liveVoiceTranscript.isNotBlank() && !isMutedDeafened) {
+                                    Text(
+                                        text = liveVoiceTranscript,
+                                        fontSize = 12.sp,
+                                        color = TextSecondary,
+                                        lineHeight = 18.sp
+                                    )
                                 }
                             }
                         }

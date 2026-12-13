@@ -110,6 +110,9 @@ fun SettingsScreen(
     )
     val kokoroReady by viewModel.kokoroReady.collectAsState()
     val kokoroDownloadStatus by viewModel.kokoroDownloadStatus.collectAsState()
+    val voiceprintStatus by viewModel.voiceprintStatus.collectAsState()
+    val voiceprintActionStatus by viewModel.voiceprintActionStatus.collectAsState()
+    val isRecordingVoiceprint by viewModel.isRecordingVoiceprint.collectAsState()
     LaunchedEffect(Unit) { viewModel.refreshKokoroStatus() }
 
     var providerDropdownExpanded by remember { mutableStateOf(false) }
@@ -1825,6 +1828,65 @@ fun SettingsScreen(
                                 kokoroDownloadStatus?.let { status ->
                                     Text(
                                         text = status,
+                                        fontSize = 11.sp,
+                                        color = AccentCyan
+                                    )
+                                }
+                                HorizontalDivider(color = BorderColor)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "MY VOICE ONLY (VOICEPRINT)",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = AccentNeonGreen
+                                        )
+                                        Text(
+                                            text = "Samples: ${voiceprintStatus.sampleCount}/3 • Works with any voice",
+                                            fontSize = 10.sp,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = voiceprintStatus.enabled,
+                                        onCheckedChange = { viewModel.setVoiceprintEnabled(it) },
+                                        enabled = voiceprintStatus.isEnrolled
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.recordVoiceprintSample() },
+                                        enabled = !isRecordingVoiceprint,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = if (isRecordingVoiceprint) "LISTENING..." else "TRAIN SAMPLE (${voiceprintStatus.sampleCount}/3)",
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.resetVoiceprint() },
+                                        enabled = voiceprintStatus.isEnrolled && !isRecordingVoiceprint
+                                    ) {
+                                        Text(
+                                            text = "RESET",
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                    }
+                                }
+                                voiceprintActionStatus?.let { msg ->
+                                    Text(
+                                        text = msg,
                                         fontSize = 11.sp,
                                         color = AccentCyan
                                     )

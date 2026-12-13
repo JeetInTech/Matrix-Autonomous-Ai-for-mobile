@@ -28,35 +28,35 @@ data class OpenDroidColors(
     val isDark: Boolean
 )
 
-// ── Dark palette: Mobile Matrix Obsidian & Neural Emerald ─────
+// ── Dark palette: Minimal Monochrome Black & White ────────────
 val DarkPalette = OpenDroidColors(
-    background = Color(0xFF03070A),      // Deep neural obsidian
-    surface = Color(0xFF081016),         // Dark slate glass
-    cardBackground = Color(0xFF0D1820),  // Elevated cyber card
-    borderColor = Color(0xFF193240),     // Matrix cyan-slate hairline
-    textPrimary = Color(0xFFEBF7FA),     // Crisp ice white
-    textSecondary = Color(0xFF8AA4B5),   // Cool telemetry grey
-    accentNeonGreen = Color(0xFF00F5A0), // Signature Matrix mint
-    accentGreenButton = Color(0xFF00D98B), // High-contrast emerald CTA
-    accentPurple = Color(0xFF38BDF8),    // Electric azure secondary
-    accentCyan = Color(0xFF00E5FF),      // Matrix cyan accent
-    accentRed = Color(0xFFFF4D6D),       // Clean alert crimson
-    accentOrange = Color(0xFFFFA726),
+    background = Color(0xFF09090B),      // Deep obsidian black
+    surface = Color(0xFF111114),         // Minimal dark surface
+    cardBackground = Color(0xFF18181B),  // Subtle charcoal card
+    borderColor = Color(0xFF27272A),     // Clean hairline grey
+    textPrimary = Color(0xFFFAFAFA),     // Crisp white
+    textSecondary = Color(0xFFA1A1AA),   // Neutral silver-grey
+    accentNeonGreen = Color(0xFFFFFFFF), // Pure white primary accent
+    accentGreenButton = Color(0xFFE4E4E7), // Soft white CTA
+    accentPurple = Color(0xFFD4D4D8),    // Neutral light grey
+    accentCyan = Color(0xFFB4B4BD),      // Muted silver
+    accentRed = Color(0xFFEF4444),       // Clean alert red
+    accentOrange = Color(0xFFF59E0B),
     isDark = true
 )
 
-// ── Light palette: Mobile Matrix Frosted Arctic ───────────────
+// ── Light palette: Minimal Monochrome White & Black ───────────
 val LightPalette = OpenDroidColors(
-    background = Color(0xFFF3F8FA),      // Frosted arctic background
-    surface = Color(0xFFFFFFFF),         // Pure white surface
-    cardBackground = Color(0xFFFFFFFF),  // Crisp elevated card
-    borderColor = Color(0xFFCFE0E8),     // Cool hairline border
-    textPrimary = Color(0xFF06131A),     // Deep obsidian ink
-    textSecondary = Color(0xFF4F6B7A),   // Slate grey
-    accentNeonGreen = Color(0xFF008F5D), // Deep Matrix emerald
-    accentGreenButton = Color(0xFF007A4D), // Accessible emerald CTA
-    accentPurple = Color(0xFF0284C7),    // Azure secondary
-    accentCyan = Color(0xFF0088A8),      // Deep cyan accent
+    background = Color(0xFFFFFFFF),      // Pure white background
+    surface = Color(0xFFFAFAFA),         // Off-white surface
+    cardBackground = Color(0xFFF4F4F5),  // Soft neutral card
+    borderColor = Color(0xFFE4E4E7),     // Clean hairline border
+    textPrimary = Color(0xFF09090B),     // Deep black ink
+    textSecondary = Color(0xFF52525B),   // Neutral slate grey
+    accentNeonGreen = Color(0xFF09090B), // Pure black primary accent
+    accentGreenButton = Color(0xFF18181B), // Deep black CTA
+    accentPurple = Color(0xFF3F3F46),    // Charcoal secondary
+    accentCyan = Color(0xFF52525B),      // Muted slate
     accentRed = Color(0xFFDC2626),       // Clean alert red
     accentOrange = Color(0xFFD97706),
     isDark = false

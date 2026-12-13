@@ -1433,8 +1433,9 @@ object ActionSchema {
         sb.appendLine("You MUST pick from ONLY these actions. Any action NOT in this list is INVALID.")
         sb.appendLine()
 
+        val activeActions = ALL_ACTIONS.filter { it.name != "PAY_UPI" }
         ActionCategory.values().forEach { category ->
-            val categoryActions = ALL_ACTIONS.filter { it.category == category }
+            val categoryActions = activeActions.filter { it.category == category }
             if (categoryActions.isEmpty()) return@forEach
 
             sb.appendLine("── ${category.name} ──")
@@ -1464,7 +1465,7 @@ object ActionSchema {
             }
         }
 
-        sb.appendLine("TOTAL: ${ALL_ACTIONS.size} actions available.")
+        sb.appendLine("TOTAL: ${activeActions.size} actions available.")
         sb.appendLine("ANY action NOT in this list = INVALID. Use CHAT for unsupported requests.")
         return sb.toString()
     }
@@ -1476,8 +1477,9 @@ object ActionSchema {
         val sb = StringBuilder()
         var categoryIndex = 1
 
+        val activeActions = ALL_ACTIONS.filter { it.name != "PAY_UPI" }
         ActionCategory.values().forEach { category ->
-            val categoryActions = ALL_ACTIONS.filter { it.category == category }
+            val categoryActions = activeActions.filter { it.category == category }
             if (categoryActions.isEmpty()) return@forEach
 
             sb.appendLine("$categoryIndex. ${category.name}")

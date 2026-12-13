@@ -175,130 +175,39 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         view.updateState(agentLoop.agentState.value)
         floatingView = view
 
-        // Draw layer: renders the icon, including its animated glow, which can reach the
-        // full edge of this 64dp box. It is deliberately not touchable (FLAG_NOT_TOUCHABLE):
-        // without that, the transparent margin around the visible icon (the box is a square,
-        // the icon is a circle inscribed in it) would swallow taps meant for whatever app is
-        // underneath. See #107.
         val params = WindowManager.LayoutParams(
-            dpToPx(64),
-            dpToPx(64),
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 100
-            y = 300
-        }
-
-        // Touch layer: an invisible window sized and centered to match the icon's static
-        // footprint (matches the inset used in FloatingWidgetView.onDraw's radius calc), kept
-        // in lockstep with the draw layer's position. This is the only part of the widget that
-        // is actually touchable, so a tap or drag has to land on the visible icon to be caught
-        // by the widget at all — everywhere else in the old 64dp square now falls through to
-        // whatever is underneath, same as if the widget weren't there.
-        val touchTarget = TouchTargetView(this)
-        touchTargetView = touchTarget
-
-        val touchInset = dpToPx(8)
-        val touchParams = WindowManager.LayoutParams(
-            dpToPx(64) - 2 * touchInset,
-            dpToPx(64) - 2 * touchInset,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = params.x + touchInset
-            y = params.y + touchInset
+            x = 40
+            y = 260
         }
 
-        touchTarget.setOnTouchListener(object : View.OnTouchListener {
-            private var initialX = 0
-            private var initialY = 0
-            private var initialTouchX = 0f
-            private var initialTouchY = 0f
-            private var isClick = false
-            private val touchSlop = 10f
-            private val longPressRunnable = Runnable {
-                isClick = false
-                triggerMicrophoneAction()
+        view.attachDragHandler { dx, dy, isClick ->
+            if (isClick) {
+                openMainActivityAction()
+                return@attachDragHandler
             }
-
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        initialX = params.x
-                        initialY = params.y
-                        initialTouchX = event.rawX
-                        initialTouchY = event.rawY
-                        isClick = true
-                        touchTarget.postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
-                        return true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = event.rawX - initialTouchX
-                        val dy = event.rawY - initialTouchY
-                        if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
-                            if (isClick) {
-                                isClick = false
-                                touchTarget.removeCallbacks(longPressRunnable)
-                            }
-                        }
-                        params.x = initialX + dx.toInt()
-                        params.y = initialY + dy.toInt()
-
-                        val displayMetrics = resources.displayMetrics
-                        val screenWidth = displayMetrics.widthPixels
-                        val screenHeight = displayMetrics.heightPixels
-                        params.x = params.x.coerceIn(0, screenWidth - params.width)
-                        params.y = params.y.coerceIn(0, screenHeight - params.height)
-
-                        touchParams.x = params.x + touchInset
-                        touchParams.y = params.y + touchInset
-
-                        try {
-                            windowManager?.updateViewLayout(view, params)
-                            windowManager?.updateViewLayout(touchTarget, touchParams)
-                        } catch (e: Exception) {
-                            // View might have been removed
-                        }
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        touchTarget.removeCallbacks(longPressRunnable)
-                        if (isClick) {
-                            touchTarget.performClick()
-                        }
-                        return true
-                    }
-                    MotionEvent.ACTION_CANCEL -> {
-                        touchTarget.removeCallbacks(longPressRunnable)
-                        return true
-                    }
-                }
-                return false
+            params.x = (params.x + dx).coerceIn(0, (resources.displayMetrics.widthPixels - view.width).coerceAtLeast(0))
+            params.y = (params.y + dy).coerceIn(0, (resources.displayMetrics.heightPixels - view.height).coerceAtLeast(0))
+            try {
+                windowManager?.updateViewLayout(view, params)
+            } catch (_: Exception) {
             }
-        })
+        }
 
         try {
             windowManager?.addView(view, params)
-            windowManager?.addView(touchTarget, touchParams)
             isButtonAdded = true
         } catch (e: Exception) {
             e.printStackTrace()
             try {
                 windowManager?.removeView(view)
-            } catch (removeError: Exception) {
-                // Ignore: view may not have been added.
-            }
-            try {
-                windowManager?.removeView(touchTarget)
-            } catch (removeError: Exception) {
-                // Ignore: view may not have been added.
+            } catch (_: Exception) {
             }
             floatingView = null
             touchTargetView = null
@@ -321,13 +230,17 @@ class OpenDroidAccessibilityService : AccessibilityService() {
 
     private fun triggerMicrophoneAction() {
         val intent = Intent(this, OpenDroidService::class.java).apply {
-            action = OpenDroidService.ACTION_TRIGGER_RECORD
+            action = OpenDroidService.ACTION_START_LIVE_VOICE
         }
         try {
             startForegroundService(intent)
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    private fun lockPhoneAction() {
+        performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
     }
 
     private fun openMainActivityAction() {
@@ -363,110 +276,125 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         }
     }
 
-    inner class FloatingWidgetView(context: Context) : android.widget.ImageView(context) {
+    inner class FloatingWidgetView(context: Context) : android.widget.LinearLayout(context) {
 
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private var pulseRadius = 0f
-        private var pulseAlpha = 255
+        private val statusDot = View(context)
+        private val titleLabel = android.widget.TextView(context)
+        private val micButton = android.widget.ImageButton(context)
+        private val lockButton = android.widget.ImageButton(context)
+        private val dotDrawable = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor("#00F5A0".toColorInt())
+        }
         private var state: AgentState = AgentState.Idle
 
-        private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1500
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-            addUpdateListener { animation ->
-                val value = animation.animatedValue as Float
-                pulseRadius = value * dpToPx(8f)
-                pulseAlpha = ((1f - value) * 150).toInt()
-                invalidate()
+        init {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(12), dpToPx(6), dpToPx(8), dpToPx(6))
+
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(24f)
+                setColor("#EB081016".toColorInt())
+                setStroke(dpToPx(1.5f).toInt(), "#00F5A0".toColorInt())
             }
+            elevation = dpToPx(8f)
+
+            statusDot.background = dotDrawable
+            addView(statusDot, LayoutParams(dpToPx(9), dpToPx(9)).apply {
+                marginEnd = dpToPx(7)
+            })
+
+            titleLabel.text = "MAT"
+            titleLabel.textSize = 11f
+            titleLabel.typeface = android.graphics.Typeface.MONOSPACE
+            titleLabel.setTextColor("#EBF7FA".toColorInt())
+            addView(titleLabel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dpToPx(6)
+            })
+
+            micButton.setImageResource(android.R.drawable.ic_btn_speak_now)
+            micButton.setColorFilter("#00F5A0".toColorInt())
+            micButton.background = null
+            micButton.contentDescription = "Matrix Voice"
+            micButton.setOnClickListener { triggerMicrophoneAction() }
+            addView(micButton, LayoutParams(dpToPx(30), dpToPx(30)).apply {
+                marginEnd = dpToPx(4)
+            })
+
+            lockButton.setImageResource(android.R.drawable.ic_lock_lock)
+            lockButton.setColorFilter("#00E5FF".toColorInt())
+            lockButton.background = null
+            lockButton.contentDescription = "Lock Phone"
+            lockButton.setOnClickListener { lockPhoneAction() }
+            addView(lockButton, LayoutParams(dpToPx(30), dpToPx(30)))
         }
 
-        init {
-            setImageResource(R.drawable.bot)
-            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-            val padding = dpToPx(12)
-            setPadding(padding, padding, padding, padding)
+        fun attachDragHandler(onDragOrClick: (dx: Int, dy: Int, isClick: Boolean) -> Unit) {
+            val touchListener = object : OnTouchListener {
+                private var lastX = 0f
+                private var lastY = 0f
+                private var downX = 0f
+                private var downY = 0f
+                private var moved = false
+                private val slop = dpToPx(6f)
+
+                override fun onTouch(v: View, event: MotionEvent): Boolean {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            lastX = event.rawX
+                            lastY = event.rawY
+                            downX = event.rawX
+                            downY = event.rawY
+                            moved = false
+                            return true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = (event.rawX - lastX).toInt()
+                            val dy = (event.rawY - lastY).toInt()
+                            if (kotlin.math.abs(event.rawX - downX) > slop || kotlin.math.abs(event.rawY - downY) > slop) {
+                                moved = true
+                            }
+                            if (moved && (dx != 0 || dy != 0)) {
+                                onDragOrClick(dx, dy, false)
+                            }
+                            lastX = event.rawX
+                            lastY = event.rawY
+                            return true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!moved) {
+                                onDragOrClick(0, 0, true)
+                            }
+                            return true
+                        }
+                    }
+                    return false
+                }
+            }
+            setOnTouchListener(touchListener)
+            titleLabel.setOnTouchListener(touchListener)
         }
 
         fun updateState(newState: AgentState) {
             if (this.state == newState) return
             this.state = newState
-
-            animator.cancel()
-            when (newState) {
-                is AgentState.Thinking -> {
-                    animator.duration = 600
-                    animator.repeatMode = ValueAnimator.RESTART
-                }
-                is AgentState.Listening -> {
-                    animator.duration = 1000
-                    animator.repeatMode = ValueAnimator.REVERSE
-                }
-                is AgentState.Speaking -> {
-                    animator.duration = 800
-                    animator.repeatMode = ValueAnimator.REVERSE
-                }
-                else -> {
-                    animator.duration = 2000
-                    animator.repeatMode = ValueAnimator.REVERSE
-                }
+            val color = when (newState) {
+                is AgentState.Idle -> "#00F5A0".toColorInt()
+                is AgentState.Listening -> "#00E5FF".toColorInt()
+                is AgentState.Thinking -> "#38BDF8".toColorInt()
+                is AgentState.Speaking -> "#FFA726".toColorInt()
+                is AgentState.ExecutingPlan -> "#FFA726".toColorInt()
+                else -> "#00F5A0".toColorInt()
             }
-            if (isAttachedToWindow) {
-                animator.start()
-            }
-            invalidate()
-        }
-
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            animator.start()
-        }
-
-        override fun onDetachedFromWindow() {
-            super.onDetachedFromWindow()
-            animator.cancel()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val radius = (width / 2f) - dpToPx(8f)
-
-            // Draw cyber grey background circle
-            paint.color = "#121216".toColorInt()
-            paint.style = Paint.Style.FILL
-            canvas.drawCircle(cx, cy, radius, paint)
-
-            // Draw center logo
-            super.onDraw(canvas)
-
-            // Draw glow border
-            val color = when (state) {
-                is AgentState.Idle -> "#FFFFFF".toColorInt() // Platinum pure white
-                is AgentState.Listening -> "#FF3B30".toColorInt() // Pulsing red
-                is AgentState.Thinking -> "#00F0FF".toColorInt() // Cyan
-                is AgentState.Speaking -> "#007AFF".toColorInt() // Neon blue
-                is AgentState.ExecutingPlan -> "#38BDF8".toColorInt() // Sky sapphire
-                else -> "#FFFFFF".toColorInt()
-            }
-
-            paint.color = color
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dpToPx(3f)
-
-            // Draw main border ring
-            canvas.drawCircle(cx, cy, radius, paint)
-
-            // Draw glowing pulse ring
-            glowPaint.color = color
-            glowPaint.style = Paint.Style.STROKE
-
-            if (state is AgentState.Listening || state is AgentState.Thinking || state is AgentState.Speaking) {
-                glowPaint.strokeWidth = dpToPx(1.5f)
-                glowPaint.alpha = pulseAlpha
-                canvas.drawCircle(cx, cy, radius + pulseRadius, glowPaint)
+            dotDrawable.setColor(color)
+            titleLabel.text = when (newState) {
+                is AgentState.Listening -> "LISTEN"
+                is AgentState.Thinking -> "THINK"
+                is AgentState.Speaking -> "SPEAK"
+                is AgentState.ExecutingPlan -> "RUN"
+                else -> "MAT"
             }
         }
     }

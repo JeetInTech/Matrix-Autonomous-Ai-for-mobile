@@ -85,8 +85,10 @@ class GeminiLiveVoiceClient @Inject constructor(
                             "You are Matrix (short name: Mat), the user's autonomous Android AI assistant. " +
                                 "PERSONA RULE: Always address the user respectfully as 'Sir' (e.g., 'Yes, Sir.', 'OK, Sir.', 'Right away, Sir.', 'Done, Sir.'). " +
                                 "Speak fluently in English, Hindi, Bengali, or Telugu to match Sir. Keep spoken replies crisp (1-2 sentences). " +
-                                "Whenever Sir asks to control the phone, open/close apps, call/dial contacts, search the web, toggle settings, or set alarms/timers, " +
-                                "immediately call execute_device_action with the exact action name from [$actionNames] and JSON params."
+                                "Whenever Sir asks to control the phone, open/close apps, call/dial contacts, search the web, toggle settings, lock the phone, or set alarms/timers, " +
+                                "immediately call execute_device_action with the exact action name from [$actionNames] and JSON params. " +
+                                "If Sir says 'mute yourself', 'shut up', or 'mat shut', immediately call execute_device_action with action='MUTE_DEAFEN'. " +
+                                "If Sir says 'shutdown', 'mat shutdown', or 'turn off', immediately call execute_device_action with action='MATRIX_SHUTDOWN'."
                         )
                     }))
                 })
@@ -290,7 +292,17 @@ class GeminiLiveVoiceClient @Inject constructor(
 
             val payload = JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses))
             ws.send(payload.toString())
-            if (_state.value == LiveState.EXECUTING_ACTION) {
+            var shouldStopLive = false
+            for (i in 0 until calls.length()) {
+                val call = calls.optJSONObject(i) ?: continue
+                val act = call.optJSONObject("args")?.optString("action", "")?.trim()?.uppercase()
+                if (act == "MUTE_DEAFEN" || act == "MATRIX_SHUTDOWN") {
+                    shouldStopLive = true
+                }
+            }
+            if (shouldStopLive) {
+                stopSession()
+            } else if (_state.value == LiveState.EXECUTING_ACTION) {
                 _state.value = LiveState.LISTENING
             }
         }
