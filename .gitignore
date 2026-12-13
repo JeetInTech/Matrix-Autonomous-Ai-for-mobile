@@ -1,0 +1,41 @@
+*.iml
+.gradle
+/local.properties
+_ref_opendroid/
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/app/build
+build/
+.kotlin/
+*.apk
+*.aab
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+_ref_opendroid/
+
+# Signing credentials & secrets — never commit to public repos
+*.keystore
+*.jks
+*.pem
+*.p12
+*.key
+.env
+.env.*
+google-services.json
+
+# gradle.properties IS tracked: it holds build settings the project cannot
+# build without (android.useAndroidX and friends). Signing credentials must
+# never go in it — put them in ~/.gradle/gradle.properties or pass them as
+# ORG_GRADLE_PROJECT_* environment variables. See gradle.properties.example.
+
+# Local AI assistant guidance — not tracked
+CLAUDE.md
+docs/superpowers/
