@@ -1,11 +1,8 @@
 package com.opendroid.ai
 
 import com.opendroid.ai.core.agent.FastOfflineCommandRouter
-import com.opendroid.ai.core.voice.GeminiLiveVoiceClient
 import com.opendroid.ai.core.voice.KokoroTtsEngine
-import com.opendroid.ai.core.voice.WakeWordDetector
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -20,18 +17,6 @@ import java.util.Date
 class MatrixIntegrationTest {
 
     @Test
-    fun `wake word matches Matrix and Mat without false positives`() {
-        assertTrue(WakeWordDetector.matchesWakeWord("Hey Matrix"))
-        assertTrue(WakeWordDetector.matchesWakeWord("Matrix open WhatsApp"))
-        assertTrue(WakeWordDetector.matchesWakeWord("Mat"))
-        assertTrue(WakeWordDetector.matchesWakeWord("Hey Mat call dad"))
-
-        assertFalse(WakeWordDetector.matchesWakeWord("What does it matter"))
-        assertFalse(WakeWordDetector.matchesWakeWord("Change the format"))
-        assertFalse(WakeWordDetector.matchesWakeWord("Automatic mode"))
-    }
-
-    @Test
     fun `offline fast path handles core commands and addresses user as Sir`() {
         val openRes = FastOfflineCommandRouter.resolve("Hey Matrix, open WhatsApp")
             as FastOfflineCommandRouter.FastResult.DirectAction
@@ -42,7 +27,7 @@ class MatrixIntegrationTest {
         val closeRes = FastOfflineCommandRouter.resolve("Mat, close Instagram")
             as FastOfflineCommandRouter.FastResult.DirectAction
         assertEquals("CLOSE_APP", closeRes.action)
-        assertEquals("Instagram", closeRes.params["appName"])
+        assertEquals("Instagram", openRes.let { closeRes.params["appName"] })
         assertTrue(closeRes.spokenAck.contains("Sir"))
 
         val callRes = FastOfflineCommandRouter.resolve("Call Dad")
@@ -57,28 +42,32 @@ class MatrixIntegrationTest {
         assertEquals("SpaceX launch", searchRes.params["query"])
         assertTrue(searchRes.spokenAck.contains("Sir"))
 
+        val locationRes = FastOfflineCommandRouter.resolve("what's my current location")
+            as FastOfflineCommandRouter.FastResult.DirectAction
+        assertEquals("GET_LOCATION", locationRes.action)
+
+        val newsRes = FastOfflineCommandRouter.resolve("latest news about AI")
+            as FastOfflineCommandRouter.FastResult.DirectAction
+        assertEquals("GET_NEWS", newsRes.action)
+        assertEquals("AI", newsRes.params["topic"])
+
         val timeRes = FastOfflineCommandRouter.resolve("What is the time?", now = Date(1700000000000L))
             as FastOfflineCommandRouter.FastResult.InstantReply
         assertTrue(timeRes.replyText.endsWith("Sir."))
+
+        // Bare "turn off" must NOT accidentally trigger shutdown mid-sentence
+        assertNull(FastOfflineCommandRouter.resolve("turn off"))
+        val shutRes = FastOfflineCommandRouter.resolve("mat shutdown")
+            as FastOfflineCommandRouter.FastResult.DirectAction
+        assertEquals("MATRIX_SHUTDOWN", shutRes.action)
 
         assertNull(FastOfflineCommandRouter.resolve("open whatsapp and tell mom hi"))
         assertNull(FastOfflineCommandRouter.resolve("open clipboard"))
     }
 
     @Test
-    fun `gemini live setup frame includes Matrix Sir persona and device action tool`() {
-        val setup = GeminiLiveVoiceClient.buildSetupMessage()
-        assertTrue(setup.contains("Matrix"))
-        assertTrue(setup.contains("Sir"))
-        assertTrue(setup.contains("execute_device_action"))
-        assertTrue(setup.contains("AUDIO"))
-        assertTrue(setup.contains("OPEN_APP"))
-        assertTrue(setup.contains("MAKE_CALL"))
-    }
-
-    @Test
-    fun `kokoro offline phonemizer encodes Kokoro v1 vocabulary tokens`() {
-        val phonemes = KokoroTtsEngine.textToPhonemes("Yes, Sir. Matrix ready.")
+    fun `kokoro offline phonemizer normalizes units and encodes Kokoro v1 tokens`() {
+        val phonemes = KokoroTtsEngine.textToPhonemes("Yes, Sir. 24°C and 50% humidity.")
         assertTrue(phonemes.isNotEmpty())
         val tokens = KokoroTtsEngine.encodePhonemes(phonemes)
         assertNotNull(tokens)

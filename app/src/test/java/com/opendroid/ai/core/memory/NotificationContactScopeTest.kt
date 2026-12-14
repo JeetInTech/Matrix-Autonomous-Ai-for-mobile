@@ -36,7 +36,7 @@ class NotificationContactScopeTest {
         dao = database.notificationDao()
         intelligence = NotificationIntelligence(
             dao,
-            MemoryRepository(database.memoryDao(), database.taskHistoryDao(), database.macroDao())
+            MemoryRepository(database.memoryDao(), database.taskHistoryDao())
         )
     }
 

@@ -13,7 +13,7 @@ class ProviderCatalogTest {
 
     @Test
     fun `catalog has one default for every stable provider`() {
-        assertEquals(16, ProviderCatalog.providers.size)
+        assertEquals(15, ProviderCatalog.providers.size)
         ProviderCatalog.providers.forEach { provider ->
             assertTrue(provider.displayName, ProviderCatalog.defaultModel(provider.displayName).isNotBlank())
         }
@@ -36,8 +36,8 @@ class ProviderCatalogTest {
 
         assertEquals("gpt-4-turbo", legacy.selectedModelFor("OpenAI"))
         assertEquals(
-            ProviderCatalog.defaultModel("Google Gemini"),
-            legacy.selectedModelFor("Google Gemini")
+            ProviderCatalog.defaultModel("Groq"),
+            legacy.selectedModelFor("Groq")
         )
         assertNull(legacy.selectedModels)
     }
@@ -46,13 +46,13 @@ class ProviderCatalogTest {
     fun `switching providers restores remembered model without losing other pairs`() {
         val config = LLMConfig()
             .withSelectedModel("OpenAI", "o3-mini")
-            .withSelectedModel("Google Gemini", "gemini-1.5-pro")
+            .withSelectedModel("DeepSeek", "deepseek-reasoner")
             .withActiveProvider("OpenAI")
-            .withActiveProvider("Google Gemini")
+            .withActiveProvider("DeepSeek")
 
-        assertEquals("gemini-1.5-pro", config.activeModel)
+        assertEquals("deepseek-reasoner", config.activeModel)
         assertEquals("o3-mini", config.selectedModelFor("OpenAI"))
-        assertEquals("gemini-1.5-pro", config.selectedModelFor("Google Gemini"))
+        assertEquals("deepseek-reasoner", config.selectedModelFor("DeepSeek"))
     }
 
     @Test
@@ -131,13 +131,13 @@ class ProviderCatalogTest {
             activeModel = "gpt-4o",
             selectedModels = mapOf(
                 "OpenAI" to "gpt-4o",
-                "Google Gemini" to "gemini-1.5-pro",
+                "DeepSeek" to "deepseek-reasoner",
                 "Anthropic Claude" to ClaudeModelCatalog.defaultModelId
             )
         )
 
         assertEquals("gpt-4o", config.selectedModelFor("OpenAI"))
-        assertEquals("gemini-1.5-pro", config.selectedModelFor("Google Gemini"))
+        assertEquals("deepseek-reasoner", config.selectedModelFor("DeepSeek"))
         assertEquals(ClaudeModelCatalog.defaultModelId, config.selectedModelFor("Anthropic Claude"))
         assertEquals(
             ProviderCatalog.defaultModel("Groq"),

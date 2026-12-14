@@ -8,7 +8,6 @@ import com.opendroid.ai.core.agent.ChatAgent
 import com.opendroid.ai.core.agent.ChatErrorPrimaryAction
 import com.opendroid.ai.core.agent.ChatErrorUiState
 import com.opendroid.ai.core.agent.primaryAction
-import com.opendroid.ai.core.voice.GeminiLiveVoiceClient
 import com.opendroid.ai.data.models.AutoMode
 import com.opendroid.ai.data.models.ChatMessage
 import com.opendroid.ai.data.models.LLMConfig
@@ -25,31 +24,11 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class ChatViewModel(
+class ChatViewModel @Inject constructor(
     private val agentLoop: ChatAgent,
     private val conversationRepository: ConversationRepository,
     private val settingsRepository: SettingsRepository
 ) : ViewModel() {
-
-    private var geminiLiveVoiceClient: GeminiLiveVoiceClient? = null
-    private val fallbackLiveState = kotlinx.coroutines.flow.MutableStateFlow(GeminiLiveVoiceClient.LiveState.IDLE)
-    private val fallbackTranscript = kotlinx.coroutines.flow.MutableStateFlow("")
-
-    @Inject
-    constructor(
-        agentLoop: ChatAgent,
-        conversationRepository: ConversationRepository,
-        settingsRepository: SettingsRepository,
-        geminiLiveVoiceClient: GeminiLiveVoiceClient
-    ) : this(agentLoop, conversationRepository, settingsRepository) {
-        this.geminiLiveVoiceClient = geminiLiveVoiceClient
-    }
-
-    val liveVoiceState: StateFlow<GeminiLiveVoiceClient.LiveState>
-        get() = geminiLiveVoiceClient?.state ?: fallbackLiveState
-
-    val liveVoiceTranscript: StateFlow<String>
-        get() = geminiLiveVoiceClient?.lastTranscript ?: fallbackTranscript
 
     val isVoiceMuted: StateFlow<Boolean>
         get() = com.opendroid.ai.core.service.OpenDroidService.isMutedFlow
@@ -331,20 +310,19 @@ class ChatViewModel(
         agentLoop.cancelCurrentTask()
     }
 
-    fun toggleLiveVoice(onFallbackMessage: (String) -> Unit = {}) {
-        val client = geminiLiveVoiceClient ?: return
-        if (client.isActive()) {
-            client.stopSession()
+    fun toggleLiveVoice(context: Context? = null) {
+        if (com.opendroid.ai.core.service.OpenDroidService.isVoiceBackupActive.value &&
+            !com.opendroid.ai.core.service.OpenDroidService.isMutedFlow.value
+        ) {
+            muteAndDeafenVoice(context)
         } else {
-            client.startSession { reason ->
-                onFallbackMessage("$reason — switching to Kokoro/Offline backup, Sir.")
-            }
+            startLiveVoiceIfIdle(context)
         }
     }
 
     fun startLiveVoiceIfIdle(
         context: Context? = null,
-        onFallbackMessage: (String) -> Unit = {}
+        @Suppress("UNUSED_PARAMETER") onFallbackMessage: (String) -> Unit = {}
     ) {
         if (com.opendroid.ai.core.service.OpenDroidService.isVoiceBackupActive.value &&
             !com.opendroid.ai.core.service.OpenDroidService.isMutedFlow.value
@@ -358,20 +336,12 @@ class ChatViewModel(
                         action = com.opendroid.ai.core.service.OpenDroidService.ACTION_START_LIVE_VOICE
                     }
                 )
-                return
             } catch (_: Exception) {
-            }
-        }
-        val client = geminiLiveVoiceClient ?: return
-        if (!client.isActive()) {
-            client.startSession { reason ->
-                onFallbackMessage(reason)
             }
         }
     }
 
     fun muteAndDeafenVoice(context: Context? = null) {
-        geminiLiveVoiceClient?.stopSession()
         if (context != null) {
             try {
                 context.startService(
@@ -385,7 +355,6 @@ class ChatViewModel(
     }
 
     fun shutdownMatrix(context: Context) {
-        geminiLiveVoiceClient?.stopSession()
         try {
             context.startService(
                 android.content.Intent(context, com.opendroid.ai.core.service.OpenDroidService::class.java).apply {

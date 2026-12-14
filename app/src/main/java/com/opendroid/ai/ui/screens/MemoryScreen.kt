@@ -41,7 +41,6 @@ import com.opendroid.ai.core.memory.graph.KnowledgeCategory
 import com.opendroid.ai.core.memory.graph.KnowledgeNode
 import com.opendroid.ai.core.memory.graph.MemoryTier
 import com.opendroid.ai.data.models.ChatMessage
-import com.opendroid.ai.data.models.Macro
 import com.opendroid.ai.data.models.Memory
 import com.opendroid.ai.data.models.MemoryType
 import com.opendroid.ai.ui.theme.*
@@ -54,8 +53,7 @@ enum class MemoryScreenTab(val title: String) {
     GROWTH_GRAPH("GROWTH GRAPH"),
     SEMANTIC("LONG-TERM"),
     WORKING("TEMPORARY"),
-    EPISODIC("EPISODIC"),
-    PROCEDURAL("MACROS")
+    EPISODIC("EPISODIC")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,7 +89,6 @@ fun MemoryScreen(
                             MemoryScreenTab.SEMANTIC -> viewModel.clearMemories(MemoryType.SEMANTIC)
                             MemoryScreenTab.WORKING -> viewModel.clearMemories(MemoryType.WORKING)
                             MemoryScreenTab.EPISODIC -> viewModel.clearMemories(MemoryType.EPISODIC)
-                            MemoryScreenTab.PROCEDURAL -> viewModel.clearMemories(MemoryType.PROCEDURAL)
                         }
                     }) {
                         Text("Wipe Category", color = AccentRed, fontSize = 12.sp)
@@ -152,7 +149,6 @@ fun MemoryScreen(
                             val hint = when (selectedTab) {
                                 MemoryScreenTab.GROWTH_GRAPH -> "Search Knowledge Graph..."
                                 MemoryScreenTab.EPISODIC -> "Search conversation logs..."
-                                MemoryScreenTab.PROCEDURAL -> "Search macros..."
                                 else -> "Search facts..."
                             }
                             Text(hint, color = TextSecondary, fontSize = 13.sp)
@@ -206,9 +202,6 @@ fun MemoryScreen(
                             newValue = newValue,
                             onNewValueChange = { newValue = it }
                         )
-                    }
-                    MemoryScreenTab.PROCEDURAL -> {
-                        ProceduralMemoryView(viewModel = viewModel, searchQuery = searchQuery)
                     }
                 }
             }
@@ -741,123 +734,6 @@ fun MemoryItemCard(
                     tint = TextSecondary.copy(alpha = 0.6f)
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun ProceduralMemoryView(viewModel: MemoryViewModel, searchQuery: String) {
-    val macros by viewModel.macrosList.collectAsState()
-
-    val filteredMacros = macros.filter {
-        it.name.contains(searchQuery, ignoreCase = true) ||
-        it.trigger.contains(searchQuery, ignoreCase = true)
-    }
-
-    if (filteredMacros.isNotEmpty()) {
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(filteredMacros) { macro ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, BorderColor, RoundedCornerShape(12.dp)),
-                    colors = CardDefaults.cardColors(containerColor = CardBackground)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = macro.name.uppercase(),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AccentCyan,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Surface(
-                                    color = if (macro.isSystem) AccentCyan.copy(alpha = 0.15f) else TextSecondary.copy(alpha = 0.1f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = if (macro.isSystem) "SYSTEM" else "USER",
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = if (macro.isSystem) AccentCyan else TextSecondary,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Trigger: \"${macro.trigger}\"",
-                                fontSize = 12.sp,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "PROCEDURAL ACTIONS:",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AccentCyan,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            macro.steps.forEachIndexed { index, step ->
-                                Row(
-                                    modifier = Modifier.padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "  → ",
-                                        fontSize = 11.sp,
-                                        color = AccentCyan,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                    Text(
-                                        text = step.description,
-                                        fontSize = 11.sp,
-                                        color = TextSecondary
-                                    )
-                                }
-                            }
-                        }
-                        
-                        if (!macro.isSystem) {
-                            IconButton(onClick = { viewModel.deleteMacro(macro.id) }) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Delete Macro",
-                                    tint = AccentRed.copy(alpha = 0.8f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "No custom macros or procedures registered.",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace
-            )
         }
     }
 }

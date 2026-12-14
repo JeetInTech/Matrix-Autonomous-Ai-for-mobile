@@ -50,12 +50,12 @@ class ContinuousVoiceLoopEngine @Inject constructor(
         private const val TAG = "ContinuousVoiceLoop"
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = 320 // 20 ms
-        private const val PRE_ROLL_FRAMES = 15 // 300 ms
+        private const val PRE_ROLL_FRAMES = 18 // 360 ms
         private const val SPEECH_START_FRAMES = 2 // 40 ms
-        private const val SILENCE_END_FRAMES = 22 // ~440 ms for fast response
-        private const val MAX_UTTERANCE_FRAMES = 600 // 12 s
+        private const val SILENCE_END_FRAMES = 55 // ~1100 ms so natural mid-sentence pauses never cut off after 2 words
+        private const val MAX_UTTERANCE_FRAMES = 900 // 18 s
         private const val MIN_VOICED_FRAMES = 4 // ~80 ms (handles short "Hi" / "Hello")
-        private const val VAD_RMS_THRESHOLD = 0.012f
+        private const val VAD_RMS_THRESHOLD = 0.0085f
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())

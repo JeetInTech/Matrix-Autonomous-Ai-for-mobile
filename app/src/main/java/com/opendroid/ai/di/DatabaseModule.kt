@@ -5,7 +5,6 @@ import androidx.room.Room
 import com.opendroid.ai.data.db.OpenDroidDatabase
 import com.opendroid.ai.data.db.dao.ChatSessionDao
 import com.opendroid.ai.data.db.dao.ConversationDao
-import com.opendroid.ai.data.db.dao.MacroDao
 import com.opendroid.ai.data.db.dao.MemoryDao
 import com.opendroid.ai.data.db.dao.PlanDao
 import com.opendroid.ai.data.db.dao.NotificationDao
@@ -20,7 +19,6 @@ import javax.inject.Singleton
 import com.opendroid.ai.data.db.dao.CrashLogDao
 import com.opendroid.ai.data.db.dao.ModelDao
 import com.opendroid.ai.data.db.dao.UnknownActionDao
-import com.opendroid.ai.data.db.dao.HabitDao
 import com.opendroid.ai.data.crash.CrashLogRepository
 import com.opendroid.ai.data.crash.RoomCrashLogSink
 
@@ -46,8 +44,10 @@ object DatabaseModule {
             OpenDroidDatabase.MIGRATION_7_8,
             OpenDroidDatabase.MIGRATION_8_9,
             OpenDroidDatabase.MIGRATION_9_10,
-            OpenDroidDatabase.MIGRATION_10_11
+            OpenDroidDatabase.MIGRATION_10_11,
+            OpenDroidDatabase.MIGRATION_11_12
         )
+        .fallbackToDestructiveMigration()
         .build()
     }
 
@@ -73,10 +73,6 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    fun provideMacroDao(db: OpenDroidDatabase): MacroDao = db.macroDao()
-
-    @Provides
-    @Singleton
     fun provideUnknownActionDao(db: OpenDroidDatabase): UnknownActionDao = db.unknownActionDao()
 
     @Provides
@@ -93,50 +89,6 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    fun provideHabitDao(db: OpenDroidDatabase): HabitDao = db.habitDao()
-
-    @Provides
-    @Singleton
     fun provideCrashLogRepository(dao: CrashLogDao): CrashLogRepository =
         RoomCrashLogSink(dao)
-
-    @Provides
-    @Singleton
-    fun provideSocialAccountDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialAccountDao =
-        db.socialAccountDao()
-
-    @Provides
-    @Singleton
-    fun provideSocialPostDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialPostDao =
-        db.socialPostDao()
-
-    @Provides
-    @Singleton
-    fun provideSocialCommentDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialCommentDao =
-        db.socialCommentDao()
-
-    @Provides
-    @Singleton
-    fun provideSocialInteractionDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialInteractionDao =
-        db.socialInteractionDao()
-
-    @Provides
-    @Singleton
-    fun provideSocialAnalyticsDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialAnalyticsDao =
-        db.socialAnalyticsDao()
-
-    @Provides
-    @Singleton
-    fun provideSocialCampaignDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialCampaignDao =
-        db.socialCampaignDao()
-
-    @Provides
-    @Singleton
-    fun provideSocialAutomationRuleDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialAutomationRuleDao =
-        db.socialAutomationRuleDao()
-
-    @Provides
-    @Singleton
-    fun provideSocialAuditLogDao(db: OpenDroidDatabase): com.opendroid.ai.data.db.dao.SocialAuditLogDao =
-        db.socialAuditLogDao()
 }

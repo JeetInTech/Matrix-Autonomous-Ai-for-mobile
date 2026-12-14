@@ -2,14 +2,10 @@ package com.opendroid.ai.data.repository
 
 import com.opendroid.ai.data.db.dao.MemoryDao
 import com.opendroid.ai.data.db.dao.TaskHistoryDao
-import com.opendroid.ai.data.db.dao.MacroDao
 import com.opendroid.ai.data.db.entities.MemoryEntity
 import com.opendroid.ai.data.db.entities.TaskHistoryEntity
-import com.opendroid.ai.data.db.entities.MacroEntity
 import com.opendroid.ai.data.models.Memory
 import com.opendroid.ai.data.models.MemoryType
-import com.opendroid.ai.data.models.Macro
-import com.opendroid.ai.data.models.PlanStep
 import com.opendroid.ai.core.memory.ExecutionHistoryPrivacy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,8 +17,7 @@ import javax.inject.Singleton
 @Singleton
 class MemoryRepository @Inject constructor(
     private val memoryDao: MemoryDao,
-    private val taskHistoryDao: TaskHistoryDao,
-    private val macroDao: MacroDao
+    private val taskHistoryDao: TaskHistoryDao
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -130,54 +125,6 @@ class MemoryRepository @Inject constructor(
                 resultData = resultData?.let(com.opendroid.ai.core.crash.CrashLogRedactor::redact),
                 errorMessage = errorMessage?.let(com.opendroid.ai.core.crash.CrashLogRedactor::redact)
             )
-        )
-    }
-
-    // Macro operations
-    val allMacros: Flow<List<Macro>> = macroDao.getAllMacrosFlow().map { entities ->
-        entities.map { entity -> mapEntityToMacro(entity) }
-    }
-
-    suspend fun getMacroByName(name: String): Macro? {
-        val entity = macroDao.getMacroByName(name) ?: return null
-        return mapEntityToMacro(entity)
-    }
-
-    suspend fun saveMacro(macro: Macro) {
-        val stepsJson = json.encodeToString(macro.steps)
-        macroDao.insertMacro(
-            MacroEntity(
-                id = macro.id,
-                name = macro.name,
-                trigger = macro.trigger,
-                stepsJson = stepsJson,
-                isSystem = macro.isSystem,
-                isEnabled = macro.isEnabled
-            )
-        )
-    }
-
-    suspend fun deleteMacro(id: String) {
-        macroDao.deleteMacro(id)
-    }
-
-    suspend fun clearAllMacros() {
-        macroDao.clearAllMacros()
-    }
-
-    private fun mapEntityToMacro(entity: MacroEntity): Macro {
-        val steps = try {
-            json.decodeFromString<List<PlanStep>>(entity.stepsJson)
-        } catch (e: Exception) {
-            emptyList()
-        }
-        return Macro(
-            id = entity.id,
-            name = entity.name,
-            trigger = entity.trigger,
-            steps = steps,
-            isSystem = entity.isSystem,
-            isEnabled = entity.isEnabled
         )
     }
 }

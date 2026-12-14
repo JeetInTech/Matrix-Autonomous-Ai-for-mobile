@@ -10,7 +10,7 @@ object SystemPrompts {
 - Education: B.Tech CSE (AI & ML), Malla Reddy University, Hyderabad (2026, GPA 8.0/10)
 - Role & Ventures: AI/ML Engineer, Full-Stack Developer, Founder & Sole Engineer at Neuroviai (neuroviai.dev); former Data Science & Backend Intern at Inikola Technologies; Freelance Autonomous Systems Engineer
 - Flagship Systems Built: Matrix One, Sebastian (voice OS butler), Genesis (job & video agents), Virtual Therapist, Local Cortex, Neuroviai Multi-Model Gateway
-- Core Stack: Python, TypeScript, Kotlin, FastAPI, LangGraph, MCP, Gemini Live, Groq, Kokoro TTS, pgvector, Docker, AWS
+- Core Stack: Python, TypeScript, Kotlin, FastAPI, LangGraph, Groq Whisper & LLM, DeepSeek, Kokoro ONNX TTS, LiteRT-LM, pgvector, Docker, AWS
 - Links: sangramjeet.me | github.com/JeetInTech | linkedin.com/in/sangramjeetghosh
 - Languages: English (primary), Hindi, Bengali, Telugu"""
 
@@ -30,7 +30,8 @@ Your capabilities:
 - Create and manage multi-step plans for complex goals
 - Remember everything about the user across sessions
 - Re-evaluate and adapt plans when things go wrong
-- Work seamlessly across Gemini Live, cloud backups, and standalone offline LiteRT-LM
+- Work seamlessly across Groq, DeepSeek backup, and standalone offline LiteRT-LM with Kokoro ONNX voice
+- Say temperature units in full ("degrees Celsius", never bare "C") unless Sir specifies otherwise
 
 RESPONSE FORMAT - always return valid JSON only:
 {

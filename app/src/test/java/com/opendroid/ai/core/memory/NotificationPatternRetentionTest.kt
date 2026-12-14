@@ -5,7 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.opendroid.ai.core.agent.DeviceStateProvider
 import com.opendroid.ai.core.memory.graph.PersonalGrowthEngine
-import com.opendroid.ai.core.routine.FakeSensitiveMemoryStore
+import com.opendroid.ai.core.security.SensitiveMemoryStore
 import com.opendroid.ai.core.security.ProfileStoreResult
 import com.opendroid.ai.core.security.UserProfile
 import com.opendroid.ai.core.security.UserProfileStore
@@ -50,7 +50,7 @@ class NotificationPatternRetentionTest {
             .allowMainThreadQueries()
             .build()
         dao = database.notificationDao()
-        memoryRepository = MemoryRepository(database.memoryDao(), database.taskHistoryDao(), database.macroDao())
+        memoryRepository = MemoryRepository(database.memoryDao(), database.taskHistoryDao())
         intelligence = NotificationIntelligence(dao, memoryRepository)
         val workingMemory = WorkingMemory(context, DeviceStateProvider(context))
         val memoryExtractor = MemoryExtractor(memoryRepository)
@@ -62,7 +62,15 @@ class NotificationPatternRetentionTest {
             proceduralMemory = ProceduralMemory(memoryRepository),
             personalGrowthEngine = PersonalGrowthEngine(
                 memoryRepository = memoryRepository,
-                sensitiveMemoryStore = FakeSensitiveMemoryStore(),
+                sensitiveMemoryStore = object : SensitiveMemoryStore {
+                    private val store = mutableMapOf<String, String>()
+                    override fun read(key: String) = store[key]
+                    override fun write(key: String, value: String) = true.also { store[key] = value }
+                    override fun remove(key: String) = store.remove(key) != null
+                    override fun listKeys() = store.keys.toSet()
+                    override fun getAllDecrypted() = store.toMap()
+                    override fun clearAll() = true.also { store.clear() }
+                },
                 workingMemory = workingMemory,
                 notificationIntelligence = intelligence
             ),

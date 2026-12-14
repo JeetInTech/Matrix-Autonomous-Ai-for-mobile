@@ -142,7 +142,15 @@ object FastOfflineCommandRouter {
         RegexOption.IGNORE_CASE
     )
     private val shutdownPattern = Regex(
-        """^(?:shut\s*down(?:\s+(?:matrix|mat|yourself|everything))?|turn\s+off(?:\s+(?:matrix|mat|yourself))?|power\s+off(?:\s+(?:matrix|mat))?)[\.\!\?]*$""",
+        """^(?:shut\s*down(?:\s+(?:matrix|mat|yourself|everything))?|turn\s+off\s+(?:matrix|mat|yourself|everything)|(?:matrix|mat)\s+(?:shut\s*down|power\s+off|turn\s+off)|power\s+off\s+(?:matrix|mat|yourself))[\.\!\?]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val locationPattern = Regex(
+        """^(?:what(?:'s|\s+is)\s+(?:my\s+)?current\s+location|my\s+current\s+location|where\s+am\s+i(?:\s+right\s+now)?)[\.\!\?]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val newsPattern = Regex(
+        """^(?:(?:what(?:'s|\s+is)\s+the\s+|get\s+|check\s+|tell\s+me\s+)?(?:latest\s+|today'?s\s+)?news(?:\s+(?:about|on|for)\s+(.+?))?|(.+?)\s+news)[\.\!\?]*$""",
         RegexOption.IGNORE_CASE
     )
 
@@ -216,6 +224,14 @@ object FastOfflineCommandRouter {
         }
         if (batteryPattern.matches(cleaned)) {
             return FastResult.DirectAction("GET_SYSTEM_INFO", emptyMap(), "Checking device status, Sir.")
+        }
+        if (locationPattern.matches(cleaned)) {
+            return FastResult.DirectAction("GET_LOCATION", emptyMap(), "Checking your location, Sir.")
+        }
+        newsPattern.matchEntire(cleaned)?.let { m ->
+            val topic = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
+            val params = if (topic.isNotEmpty()) mapOf("topic" to topic) else emptyMap()
+            return FastResult.DirectAction("GET_NEWS", params, "Checking the news, Sir.")
         }
         playMusicPattern.matchEntire(cleaned)?.let { m ->
             val song = m.groupValues[1].trim()

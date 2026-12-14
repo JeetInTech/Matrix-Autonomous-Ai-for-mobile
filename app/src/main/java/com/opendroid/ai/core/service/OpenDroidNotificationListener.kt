@@ -5,17 +5,6 @@ import android.content.pm.PackageManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
-import com.opendroid.ai.core.agent.ActiveConversation
-import com.opendroid.ai.core.agent.AutoReplyEngine
-import com.opendroid.ai.core.agent.DISCORD_PACKAGES
-import com.opendroid.ai.core.agent.OutgoingMessage
-import com.opendroid.ai.core.agent.ReplyConversation
-import com.opendroid.ai.core.agent.SMS_PACKAGES
-import com.opendroid.ai.core.agent.TELEGRAM_PACKAGES
-import com.opendroid.ai.core.agent.WHATSAPP_PACKAGES
-import com.opendroid.ai.core.agent.isGroupConversation
-import com.opendroid.ai.core.agent.isOwnSenderLabel
-import com.opendroid.ai.core.agent.outgoingContactName
 import com.opendroid.ai.core.memory.NotificationIntelligence
 import com.opendroid.ai.data.db.dao.NotificationDao
 import com.opendroid.ai.data.db.entities.NotificationEntity
@@ -36,7 +25,6 @@ import javax.inject.Inject
 class OpenDroidNotificationListener : NotificationListenerService() {
 
     @Inject lateinit var notificationDao: NotificationDao
-    @Inject lateinit var autoReplyEngine: AutoReplyEngine
     @Inject lateinit var notificationIntelligence: NotificationIntelligence
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -49,6 +37,14 @@ class OpenDroidNotificationListener : NotificationListenerService() {
             "com.google.android.gm",
             "com.microsoft.office.outlook",
             "com.yahoo.mobile.client.android.mail"
+        )
+        private val WHATSAPP_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
+        private val TELEGRAM_PACKAGES = setOf("org.telegram.messenger", "org.telegram.plus")
+        private val DISCORD_PACKAGES = setOf("com.discord")
+        private val SMS_PACKAGES = setOf(
+            "com.google.android.apps.messaging",
+            "com.android.mms",
+            "com.samsung.android.messaging"
         )
 
         @Volatile
@@ -90,39 +86,11 @@ class OpenDroidNotificationListener : NotificationListenerService() {
             try {
                 val entity = parseNotification(sbn)
                 if (entity != null) {
-                    val id = notificationDao.insertNotification(entity)
-                    val savedEntity = entity.copy(id = id)
+                    notificationDao.insertNotification(entity)
                     Log.d(TAG, "Saved notification: ${entity.appName} — ${entity.title}: ${entity.text.take(50)}")
 
                     // Trigger pattern analysis periodically
                     notificationIntelligence.analyzeIfNeeded()
-
-                    // Schedule auto-reply if it's a message, but NOT if it's
-                    // our own reply echoing back as a notification (loop prevention)
-                    val contactName = entity.contactName ?: entity.title
-
-                    // The group filter below keeps a reply from reaching several people, which
-                    // says nothing about whether the user answered. A self-only titled
-                    // conversation fails it, so cancelling can't wait on it (#83).
-                    if (isOutgoingMessage(sbn, entity.title, entity.text)) {
-                        // The user answered this conversation themselves, so the reply
-                        // still waiting for it must not go out as well.
-                        autoReplyEngine.cancelPendingReply(
-                            OutgoingMessage(sbn, outgoingContactName(contactName, notification))
-                        )
-                        Log.d(TAG, "Skipping auto-reply: self-message/outgoing detected for $contactName")
-                    } else if (isMessageNotification(sbn)) {
-                        // Schedule auto-reply if it's a message, but NOT if it's
-                        // our own reply echoing back as a notification (loop prevention)
-                        val isBounceback = autoReplyEngine.isOwnReplyBounceback(
-                            sbn.packageName, contactName, entity.text
-                        )
-                        if (isBounceback) {
-                            Log.d(TAG, "Skipping auto-reply: bounceback from own reply to $contactName")
-                        } else {
-                            autoReplyEngine.scheduleAutoReply(savedEntity, sbn, applicationContext)
-                        }
-                    }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to process notification: ${e.message}")
@@ -236,40 +204,6 @@ class OpenDroidNotificationListener : NotificationListenerService() {
     }
 
     /**
-     * Check if this is a message notification that could receive an auto-reply.
-     */
-    internal fun isMessageNotification(sbn: StatusBarNotification): Boolean {
-        val notification = sbn.notification
-        // A reply here would reach every member, written as if by the user
-        if (notification != null && isGroupConversation(notification)) return false
-        return isMessageSource(sbn)
-    }
-
-    /**
-     * True if the user sent this message: WhatsApp shows your own sent messages as
-     * "You: <text>", and other apps title them "You". Group conversations count too,
-     * since cancelling needs no reply to be safe.
-     */
-    internal fun isOutgoingMessage(sbn: StatusBarNotification, title: String, text: String): Boolean =
-        isMessageSource(sbn) && (text.startsWith("You: ") || isOwnSenderLabel(title))
-
-    /** True if [sbn] comes from a messaging app and is not a summary of other notifications. */
-    private fun isMessageSource(sbn: StatusBarNotification): Boolean {
-        val notification = sbn.notification
-        // A summary stands for its child notifications, which get their own check
-        if (notification != null && notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
-        val pkg = sbn.packageName
-        if (WHATSAPP_PACKAGES.contains(pkg)) return true
-        if (TELEGRAM_PACKAGES.contains(pkg)) return true
-        if (DISCORD_PACKAGES.contains(pkg)) return true
-        if (SMS_PACKAGES.contains(pkg)) return true
-        if (EMAIL_PACKAGES.contains(pkg)) return true
-        if (sbn.notification?.category == Notification.CATEGORY_MESSAGE) return true
-        if (sbn.notification?.category == Notification.CATEGORY_EMAIL) return true
-        return false
-    }
-
-    /**
      * Extract sender email address from email notification extras.
      * Gmail includes the sender email in various extras; Outlook typically
      * includes it in the title as "Name <email@example.com>".
@@ -312,22 +246,6 @@ class OpenDroidNotificationListener : NotificationListenerService() {
         } catch (_: Exception) {}
 
         return null
-    }
-
-    /**
-     * Get a fresh active StatusBarNotification for the given conversation, or null if it
-     * has none. This is needed because the original SBN's PendingIntent can go stale after
-     * the auto-reply delay period. Re-fetching ensures we have a valid reply action.
-     */
-    internal fun getActiveNotification(conversation: ReplyConversation): StatusBarNotification? {
-        return try {
-            getActiveNotifications()?.firstOrNull { sbn ->
-                conversation.matches(ActiveConversation(sbn))
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to get active notifications: ${e.message}")
-            null
-        }
     }
 }
 

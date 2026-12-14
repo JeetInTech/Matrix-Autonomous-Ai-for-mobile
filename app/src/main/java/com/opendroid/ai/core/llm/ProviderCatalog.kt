@@ -23,17 +23,16 @@ object ProviderCatalog {
      * rather than a dated snapshot, so a seed stays valid between releases.
      */
     val providers: List<ProviderSpec> = listOf(
-        ProviderSpec("Google Gemini", "gemini-2.5-flash"),
+        ProviderSpec("Groq", "openai/gpt-oss-20b"),
+        ProviderSpec("DeepSeek", "deepseek-chat"),
         ProviderSpec("OpenAI", "gpt-4o"),
         ProviderSpec("Anthropic Claude", ClaudeModelCatalog.defaultModelId),
         ProviderSpec("Mistral AI", "mistral-large-latest"),
-        ProviderSpec("Groq", "openai/gpt-oss-20b"),
         // OpenRouter's auto-router always resolves to a live model, so this seed
         // cannot be retired out from under the user.
         ProviderSpec("OpenRouter", "openrouter/auto"),
         ProviderSpec("Together AI", "meta-llama/Llama-3-70b-chat-hf"),
         ProviderSpec("Cohere", "command-r-plus"),
-        ProviderSpec("DeepSeek", "deepseek-chat"),
         ProviderSpec("Copilot API", "gpt-4o"),
         ProviderSpec("Opencode-Go", "beam-free"),
         ProviderSpec("Custom OpenAI Compatible", "custom-model"),
@@ -64,15 +63,14 @@ object ProviderCatalog {
     }
 
     fun requiresApiKey(providerName: String): Boolean = when (canonicalName(providerName)) {
-        "Google Gemini",
+        "Groq",
+        "DeepSeek",
         "OpenAI",
         "Anthropic Claude",
         "Mistral AI",
-        "Groq",
         "OpenRouter",
         "Together AI",
         "Cohere",
-        "DeepSeek",
         "Opencode-Go",
         "Custom OpenAI Compatible" -> true
         else -> false

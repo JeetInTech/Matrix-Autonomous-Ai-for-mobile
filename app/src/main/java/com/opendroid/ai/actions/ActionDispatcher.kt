@@ -30,17 +30,10 @@ class ActionDispatcher @Inject constructor(
     private val systemActions: SystemActions,
     private val communicationActions: CommunicationActions,
     private val calendarActions: CalendarActions,
-    private val transportActions: TransportActions,
     private val informationActions: InformationActions,
     private val mediaActions: MediaActions,
-    private val foodShoppingActions: FoodShoppingActions,
-    private val smartHomeActions: SmartHomeActions,
-    private val financeActions: FinanceActions,
-    private val macroActions: MacroActions,
     private val advancedControlActions: AdvancedControlActions,
     private val notificationActions: NotificationActions,
-    private val routineActions: RoutineActions,
-    private val socialActions: SocialActions,
     private val autoMapper: ActionAutoMapper,
     private val unknownActionDao: UnknownActionDao,
     private val deviceStateProvider: DeviceStateProvider
@@ -56,8 +49,6 @@ class ActionDispatcher @Inject constructor(
             "GET_NEWS",
             "OPEN_BROWSER",
             "OPEN_URL",
-            "BOOK_UBER",
-            "BOOK_OLA",
             "GET_DIRECTIONS",
             "CURRENCY_CONVERT",
             "TRANSLATE",
@@ -104,22 +95,18 @@ class ActionDispatcher @Inject constructor(
     private val actionsMap: Map<String, Action> = buildMap {
         val disabledSystem = setOf(
             "OPEN_BATTERY_SAVER_SETTINGS", "OPEN_LOCATION_SETTINGS",
-            "OPEN_AIRPLANE_SETTINGS", "OPEN_DARK_MODE_SETTINGS"
+            "OPEN_AIRPLANE_SETTINGS", "OPEN_DARK_MODE_SETTINGS",
+            "RECORD_SCREEN"
         )
         val disabledComms = setOf("SEND_EMAIL", "READ_EMAILS")
 
         putAll(systemActions.getActions().filter { it.name !in disabledSystem }.associateBy { it.name })
         putAll(communicationActions.getActions().filter { it.name !in disabledComms }.associateBy { it.name })
         putAll(calendarActions.getActions().associateBy { it.name })
-        putAll(transportActions.getActions().associateBy { it.name })
         putAll(informationActions.getActions().associateBy { it.name })
         putAll(mediaActions.getActions().associateBy { it.name })
-        // FoodShopping, SmartHome, and Finance are completely excluded per user specification.
-        putAll(macroActions.getActions().associateBy { it.name })
         putAll(advancedControlActions.getActions().associateBy { it.name })
         putAll(notificationActions.getActions().associateBy { it.name })
-        putAll(routineActions.getActions().associateBy { it.name })
-        putAll(socialActions.getActions().associateBy { it.name })
     }
 
     fun hasAction(actionName: String): Boolean =

@@ -47,8 +47,7 @@ class MemoryManagerContextTest {
             .build()
         memoryRepository = MemoryRepository(
             memoryDao = database.memoryDao(),
-            taskHistoryDao = database.taskHistoryDao(),
-            macroDao = database.macroDao()
+            taskHistoryDao = database.taskHistoryDao()
         )
         val conversationRepository = ConversationRepository(
             database,

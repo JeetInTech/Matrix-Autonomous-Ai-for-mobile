@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.opendroid.ai.core.agent.PlanManager
 import com.opendroid.ai.core.memory.MemoryManager
 import com.opendroid.ai.data.models.ChatMessage
-import com.opendroid.ai.data.models.Macro
 import com.opendroid.ai.data.models.Memory
 import com.opendroid.ai.data.models.MemoryType
 import com.opendroid.ai.data.models.Plan
@@ -50,13 +49,6 @@ class MemoryViewModel @Inject constructor(
     val activePlan: StateFlow<Plan?> = planManager.currentPlan
 
     val conversationHistory: StateFlow<List<ChatMessage>> = conversationRepository.conversations
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
-
-    val macrosList: StateFlow<List<Macro>> = memoryRepository.allMacros
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -121,12 +113,6 @@ class MemoryViewModel @Inject constructor(
     fun deleteMemory(key: String) {
         viewModelScope.launch {
             memoryRepository.deleteMemory(key)
-        }
-    }
-
-    fun deleteMacro(id: String) {
-        viewModelScope.launch {
-            memoryRepository.deleteMacro(id)
         }
     }
 

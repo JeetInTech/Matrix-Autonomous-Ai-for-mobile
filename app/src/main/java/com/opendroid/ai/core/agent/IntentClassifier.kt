@@ -21,12 +21,11 @@ class IntentClassifier @Inject constructor(
         // Broad local heuristic check for action words
         val actionKeywords = listOf(
             "open", "launch", "start", "turn", "toggle", "enable", "disable", "set", "lock", "restart",
-            "take", "record", "send", "make", "play", "pause", "resume", "next", "prev", "order", "search",
-            "pay", "check", "split", "run", "create", "schedule", "list", "read", "write", "delete", "click",
-            "type", "scroll", "get", "show", "whatsapp", "call", "sms", "email", "alarm", "timer", "reminder",
+            "take", "send", "make", "play", "pause", "resume", "next", "prev", "search",
+            "check", "run", "create", "schedule", "list", "read", "write", "delete", "click",
+            "type", "scroll", "get", "show", "whatsapp", "call", "sms", "alarm", "timer", "reminder",
             "note", "notes", "calendar", "weather", "news", "flashlight", "flash", "wifi", "bluetooth",
-            "brightness", "volume", "screenshot", "dnd", "mute", "unmute", "remember", "save", "extract",
-            "post", "tweet", "social", "campaign"
+            "brightness", "volume", "screenshot", "dnd", "mute", "unmute", "remember", "save", "extract"
         )
         val hasActionKeyword = actionKeywords.any { query.contains(it, ignoreCase = true) }
 
@@ -42,12 +41,9 @@ class IntentClassifier @Inject constructor(
             "set alarm", "set timer", "set reminder",
             "screenshot", "flashlight", "torch", "flash",
             "wifi", "bluetooth", "brightness", "volume", "dnd", "hotspot",
-            "news", "translate", "convert", "calculate",
-            "book uber", "book ola",
+            "news", "translate", "convert", "calculate", "location",
             "read screen", "remember this", "save this", "save to notes", "read notes", "my notes",
-            "what did i save", "what did i remember",
-            "social media", "social performance", "create post", "draft post",
-            "social report", "create campaign", "social inbox"
+            "what did i save", "what did i remember"
         )
         val isForcedAction = forcedActionPatterns.any { query.contains(it, ignoreCase = true) }
         if (isForcedAction) return true
@@ -56,7 +52,7 @@ class IntentClassifier @Inject constructor(
             val provider = llmProviderFactory.get().getActiveProvider()
             val prompt = """
                 Classify the user's intent: "$query".
-                Does this request require executing one or more device/app actions (e.g. opening an app, toggling a setting like flashlight/wifi/bluetooth, setting volume/brightness, sending a message/email, making a call, setting an alarm/timer/reminder, playing music, booking a ride, checking weather/news, paying via UPI, etc.)?
+                Does this request require executing one or more device/app actions (e.g. opening an app, toggling a setting like flashlight/wifi/bluetooth, setting volume/brightness, sending a message, making a call, setting an alarm/timer/reminder, playing music, checking weather/news, etc.)?
                 Return strictly "ACTION" if it requires executing an action, or "CONVERSATIONAL" if it is a general chat, question, or statement that can be answered directly with a conversational text response.
             """.trimIndent()
 

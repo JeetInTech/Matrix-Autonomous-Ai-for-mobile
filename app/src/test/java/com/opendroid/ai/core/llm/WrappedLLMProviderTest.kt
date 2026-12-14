@@ -311,7 +311,7 @@ class WrappedLLMProviderTest {
     @Test
     fun `non-active provider complete uses that provider selected model`() = runBlocking {
         val seen = mutableListOf<String?>()
-        val delegate = FakeProvider("Google Gemini", completion = { req ->
+        val delegate = FakeProvider("DeepSeek", completion = { req ->
             seen += req.model
             response(req)
         })
@@ -323,16 +323,16 @@ class WrappedLLMProviderTest {
                     activeModel = "gpt-4o",
                     selectedModels = mapOf(
                         "OpenAI" to "gpt-4o",
-                        "Google Gemini" to "gemini-1.5-pro"
+                        "DeepSeek" to "deepseek-reasoner"
                     ),
-                    apiKeys = mapOf("Google Gemini" to "gemini-key")
+                    apiKeys = mapOf("DeepSeek" to "deepseek-key")
                 )
             }
         )
 
         wrapper.complete(request())
 
-        assertEquals(listOf("gemini-1.5-pro"), seen)
+        assertEquals(listOf("deepseek-reasoner"), seen)
     }
 
     private fun wrapper(delegate: LLMProvider) = WrappedLLMProvider(

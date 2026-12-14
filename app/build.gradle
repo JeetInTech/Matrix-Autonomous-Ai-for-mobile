@@ -28,8 +28,8 @@ android {
         versionCode 1
         versionName "1.0.0"
 
-        buildConfigField "String", "MATRIX_GEMINI_KEY", secretProp("MATRIX_GEMINI_KEY")
         buildConfigField "String", "MATRIX_GROQ_KEY", secretProp("MATRIX_GROQ_KEY")
+        buildConfigField "String", "MATRIX_DEEPSEEK_KEY", secretProp("MATRIX_DEEPSEEK_KEY")
         buildConfigField "String", "MATRIX_OPENROUTER_KEY", secretProp("MATRIX_OPENROUTER_KEY")
         buildConfigField "String", "MATRIX_MISTRAL_KEY", secretProp("MATRIX_MISTRAL_KEY")
         buildConfigField "String", "MATRIX_VOICEPRINT_EMBEDDING", secretProp("MATRIX_VOICEPRINT_EMBEDDING")

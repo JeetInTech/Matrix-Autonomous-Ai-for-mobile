@@ -16,6 +16,7 @@ class InformationActions @Inject constructor() {
     fun getActions(): List<Action> = listOf(
         WebSearchAction(),
         GetWeatherAction(),
+        GetLocationAction(),
         GetNewsAction(),
         CalculateAction(),
         TranslateAction(),
@@ -52,7 +53,7 @@ class InformationActions @Inject constructor() {
         }
 
         private fun fetchInstantWebSummary(query: String): String? {
-            // 1. DuckDuckGo Instant Answer API (concise, free JSON)
+            // 1. DuckDuckGo Instant Answer API (concise, free JSON for direct facts)
             try {
                 val url = java.net.URL("https://api.duckduckgo.com/?q=${URLEncoder.encode(query, "UTF-8")}&format=json&no_html=1&skip_disambig=1")
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
@@ -74,7 +75,10 @@ class InformationActions @Inject constructor() {
                 }
             } catch (_: Exception) {}
 
-            // 2. Wikipedia quick summary fallback for factual topics
+            // 2. Sebastian-style silent DuckDuckGo HTML snippet extraction (works for live/recent queries without API keys)
+            fetchDuckDuckGoHtmlSummary(query)?.let { return it }
+
+            // 3. Wikipedia quick summary fallback for encyclopedic topics
             try {
                 val topicSlug = query.trim().replace(Regex("\\s+"), "_")
                 val url = java.net.URL("https://en.wikipedia.org/api/rest_v1/page/summary/${URLEncoder.encode(topicSlug, "UTF-8")}")
@@ -90,6 +94,48 @@ class InformationActions @Inject constructor() {
                 }
             } catch (_: Exception) {}
             return null
+        }
+
+        private fun fetchDuckDuckGoHtmlSummary(query: String): String? {
+            return try {
+                val url = java.net.URL("https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 4500
+                    readTimeout = 4500
+                    instanceFollowRedirects = true
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    )
+                }
+                if (conn.responseCode !in 200..299) return null
+                val html = conn.inputStream.bufferedReader().use { it.readText().take(90_000) }
+                val blockRegex = Regex(
+                    """<a[^>]*class="result__a"[^>]*>(.*?)</a>.*?(?:<a[^>]*class="result__snippet"[^>]*>(.*?)</a>)?""",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                )
+                val snippets = blockRegex.findAll(html).take(3).mapNotNull { match ->
+                    val title = stripHtml(match.groupValues[1])
+                    val snippet = stripHtml(match.groupValues[2])
+                    when {
+                        snippet.length >= 25 -> snippet
+                        title.isNotBlank() && snippet.isNotBlank() -> "$title: $snippet"
+                        title.isNotBlank() -> title
+                        else -> null
+                    }
+                }.toList()
+                if (snippets.isEmpty()) return null
+                trimToTwoSentences(snippets.take(2).joinToString(" "))
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun stripHtml(raw: String): String {
+            return android.text.Html.fromHtml(raw, android.text.Html.FROM_HTML_MODE_LEGACY)
+                .toString()
+                .replace(Regex("\\s+"), " ")
+                .trim()
         }
 
         private fun trimToTwoSentences(text: String): String {
@@ -141,7 +187,8 @@ class InformationActions @Inject constructor() {
 
             // wttr.in auto-detects city via IP when the path segment is empty
             val targetSegment = if (location.isNullOrBlank()) "" else URLEncoder.encode(location, "UTF-8")
-            val jsonWeather = fetchWttrJson(targetSegment, location)
+            val jsonWeather = fetchOpenMeteoWeather(location)
+                ?: fetchWttrJson(targetSegment, location)
             if (jsonWeather != null) {
                 if (openBrowser) {
                     runCatching {
@@ -162,7 +209,10 @@ class InformationActions @Inject constructor() {
                     readTimeout = 3500
                 }
                 if (conn.responseCode in 200..299) {
-                    conn.inputStream.bufferedReader().use { it.readText().trim() }.takeIf { it.isNotBlank() }
+                    conn.inputStream.bufferedReader().use { it.readText().trim() }
+                        .replace("°C", " degrees Celsius")
+                        .replace("+", "")
+                        .takeIf { it.isNotBlank() }
                 } else null
             } catch (_: Exception) {
                 null
@@ -177,6 +227,75 @@ class InformationActions @Inject constructor() {
         }
 
         private data class WeatherInfo(val area: String, val spokenSummary: String)
+
+        private fun fetchOpenMeteoWeather(explicitLocation: String?): WeatherInfo? {
+            if (explicitLocation.isNullOrBlank()) return null
+            return try {
+                val coords = explicitLocation.split(',').takeIf { it.size == 2 }?.let { parts ->
+                    val lat = parts[0].trim().toDoubleOrNull()
+                    val lon = parts[1].trim().toDoubleOrNull()
+                    if (lat != null && lon != null) Triple(lat, lon, "your current area") else null
+                } ?: run {
+                    val geoUrl = java.net.URL(
+                        "https://geocoding-api.open-meteo.com/v1/search?name=${URLEncoder.encode(explicitLocation, "UTF-8")}&count=1&language=en&format=json"
+                    )
+                    val geoConn = (geoUrl.openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 3500
+                        readTimeout = 3500
+                    }
+                    if (geoConn.responseCode !in 200..299) return null
+                    val first = org.json.JSONObject(geoConn.inputStream.bufferedReader().use { it.readText() })
+                        .optJSONArray("results")?.optJSONObject(0) ?: return null
+                    Triple(
+                        first.optDouble("latitude", Double.NaN),
+                        first.optDouble("longitude", Double.NaN),
+                        first.optString("name", explicitLocation).ifBlank { explicitLocation }
+                    )
+                }
+                if (coords.first.isNaN() || coords.second.isNaN()) return null
+                val forecastUrl = java.net.URL(
+                    "https://api.open-meteo.com/v1/forecast?latitude=${coords.first}&longitude=${coords.second}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code&timezone=auto"
+                )
+                val conn = (forecastUrl.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                }
+                if (conn.responseCode !in 200..299) return null
+                val current = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    .optJSONObject("current") ?: return null
+                val temp = current.optDouble("temperature_2m", Double.NaN)
+                if (temp.isNaN()) return null
+                val feels = current.optDouble("apparent_temperature", Double.NaN)
+                val humidity = current.optInt("relative_humidity_2m", -1)
+                val desc = describeWmoCode(current.optInt("weather_code", -1))
+                val tempRounded = kotlin.math.round(temp).toInt()
+                val summary = buildString {
+                    append("It is $tempRounded degrees Celsius")
+                    if (desc.isNotBlank()) append(" with $desc")
+                    append(" in ${coords.third}")
+                    if (!feels.isNaN()) {
+                        val feelsRounded = kotlin.math.round(feels).toInt()
+                        if (feelsRounded != tempRounded) append(", feeling like $feelsRounded degrees Celsius")
+                    }
+                    if (humidity >= 0) append(" and $humidity percent humidity")
+                    append(", Sir.")
+                }
+                WeatherInfo(coords.third, summary)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun describeWmoCode(code: Int): String = when (code) {
+            0 -> "clear skies"
+            1, 2, 3 -> "partly cloudy skies"
+            45, 48 -> "foggy conditions"
+            51, 53, 55, 61, 63, 65 -> "rain"
+            71, 73, 75, 77 -> "snow"
+            80, 81, 82 -> "rain showers"
+            95, 96, 99 -> "thunderstorms"
+            else -> ""
+        }
 
         private fun fetchWttrJson(targetSegment: String, explicitLocation: String?): WeatherInfo? {
             return try {
@@ -205,11 +324,11 @@ class InformationActions @Inject constructor() {
                 if (tempC.isBlank()) return null
 
                 val summary = buildString {
-                    append("It is ${tempC}°C")
+                    append("It is $tempC degrees Celsius")
                     if (desc.isNotBlank()) append(" and ${desc.lowercase()}")
                     append(" in $place")
-                    if (feelsC.isNotBlank() && feelsC != tempC) append(", feeling like ${feelsC}°C")
-                    if (humidity.isNotBlank()) append(" with ${humidity}% humidity")
+                    if (feelsC.isNotBlank() && feelsC != tempC) append(", feeling like $feelsC degrees Celsius")
+                    if (humidity.isNotBlank()) append(" with $humidity percent humidity")
                     append(", Sir.")
                 }
                 WeatherInfo(place, summary)
@@ -220,21 +339,111 @@ class InformationActions @Inject constructor() {
         }
     }
 
+    private class GetLocationAction : Action {
+        override val name: String = "GET_LOCATION"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            try {
+                val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+                val hasLoc = context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                    context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (hasLoc && locationManager != null) {
+                    val last = locationManager.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+                        ?: locationManager.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+                    if (last != null) {
+                        val geocoder = android.location.Geocoder(context, java.util.Locale.getDefault())
+                        @Suppress("DEPRECATION")
+                        val addr = runCatching { geocoder.getFromLocation(last.latitude, last.longitude, 1)?.firstOrNull() }.getOrNull()
+                        val parts = listOfNotNull(
+                            addr?.subLocality?.takeIf { it.isNotBlank() },
+                            addr?.locality?.takeIf { it.isNotBlank() },
+                            addr?.adminArea?.takeIf { it.isNotBlank() }
+                        ).distinct()
+                        if (parts.isNotEmpty()) {
+                            return ActionResult(true, "You are currently in ${parts.joinToString(", ")}, Sir.", null)
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+
+            // IP geolocation fallback via wttr.in metadata
+            try {
+                val conn = (java.net.URL("https://wttr.in/?format=j1").openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                    setRequestProperty("User-Agent", "curl/8.0")
+                }
+                if (conn.responseCode in 200..299) {
+                    val areaObj = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                        .optJSONArray("nearest_area")?.optJSONObject(0)
+                    val city = areaObj?.optJSONArray("areaName")?.optJSONObject(0)?.optString("value", "").orEmpty().trim()
+                    val region = areaObj?.optJSONArray("region")?.optJSONObject(0)?.optString("value", "").orEmpty().trim()
+                    val place = listOf(city, region).filter { it.isNotBlank() }.distinct().joinToString(", ")
+                    if (place.isNotBlank()) {
+                        return ActionResult(true, "According to your network, you are in $place, Sir.", null)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            return ActionResult(false, null, "I couldn't resolve your current location, Sir. Please enable Location access.")
+        }
+    }
+
     private class GetNewsAction : Action {
         override val name: String = "GET_NEWS"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            val topic = params["topic"] ?: "latest news"
+            val topic = params["topic"]?.trim().orEmpty()
+            val count = (params["count"]?.toIntOrNull() ?: 3).coerceIn(1, 5)
+            val forceBrowser = params["openBrowser"]?.equals("true", ignoreCase = true) == true
+            if (!forceBrowser) {
+                val headlines = fetchGoogleNewsRss(topic, count)
+                if (headlines.isNotEmpty()) {
+                    val intro = if (topic.isNotBlank()) "Top news on $topic: " else "Here are the top headlines, Sir: "
+                    return ActionResult(true, intro + headlines.joinToString(". ") + ".", null)
+                }
+            }
             return try {
-                val query = URLEncoder.encode("news $topic", "UTF-8")
+                val query = URLEncoder.encode(topic.ifBlank { "latest news" }, "UTF-8")
                 val intent = Intent(Intent.ACTION_VIEW, "https://news.google.com/search?q=$query".toUri()).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                ActionResult(true, "Here's the latest on '$topic'!", null)
+                ActionResult(true, "Opened Google News for you, Sir.", null)
             } catch (e: Exception) {
                 Log.e("GetNews", "News failed: ${e.localizedMessage}")
-                ActionResult(false, null, "Couldn't fetch the news right now.")
+                ActionResult(false, null, "Couldn't fetch the news right now, Sir.")
             }
+        }
+
+        private fun fetchGoogleNewsRss(topic: String, count: Int): List<String> {
+            val urls = if (topic.isNotBlank()) {
+                listOf("https://news.google.com/rss/search?q=${URLEncoder.encode(topic, "UTF-8")}&hl=en-IN&gl=IN&ceid=IN:en")
+            } else {
+                listOf(
+                    "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en",
+                    "https://feeds.bbci.co.uk/news/world/rss.xml"
+                )
+            }
+            for (rssUrl in urls) {
+                try {
+                    val conn = (java.net.URL(rssUrl).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 4000
+                        readTimeout = 4000
+                        setRequestProperty("User-Agent", "MatrixOne/1.0")
+                    }
+                    if (conn.responseCode !in 200..299) continue
+                    val xml = conn.inputStream.bufferedReader().use { it.readText().take(64_000) }
+                    val itemRegex = Regex("""<item>.*?<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>.*?</item>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                    val titles = itemRegex.findAll(xml).take(count).mapNotNull { m ->
+                        android.text.Html.fromHtml(m.groupValues[1], android.text.Html.FROM_HTML_MODE_LEGACY)
+                            .toString()
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                            .takeIf { it.isNotBlank() }
+                    }.toList()
+                    if (titles.isNotEmpty()) return titles
+                } catch (_: Exception) {}
+            }
+            return emptyList()
         }
     }
 

@@ -46,12 +46,12 @@ class AutoApprovalPolicyTest {
 
     @Test
     fun `AUTO never approves a neverAutoApprove action even if somehow granted`() {
-        assertFalse(AutoApprovalPolicy.shouldAutoApprove(AutoMode.AUTO, granted + "PAY_UPI", plan("PAY_UPI")))
+        assertFalse(AutoApprovalPolicy.shouldAutoApprove(AutoMode.AUTO, granted + "DELETE_FILE", plan("DELETE_FILE")))
     }
 
     @Test
     fun `YOLO auto-approves even neverAutoApprove actions`() {
-        assertTrue(AutoApprovalPolicy.shouldAutoApprove(AutoMode.YOLO, emptySet(), plan("PAY_UPI", "DELETE_FILE")))
+        assertTrue(AutoApprovalPolicy.shouldAutoApprove(AutoMode.YOLO, emptySet(), plan("INSTALL_APP", "DELETE_FILE")))
     }
 
     @Test
@@ -61,14 +61,14 @@ class AutoApprovalPolicyTest {
 
     @Test
     fun `blockedActions lists distinct ungranted or flagged actions in step order`() {
-        val steps = plan("WEB_SEARCH", "SEND_SMS", "PAY_UPI", "SEND_SMS").steps
-        assertEquals(listOf("SEND_SMS", "PAY_UPI"), AutoApprovalPolicy.blockedActions(granted, steps))
+        val steps = plan("WEB_SEARCH", "SEND_SMS", "DELETE_FILE", "SEND_SMS").steps
+        assertEquals(listOf("SEND_SMS", "DELETE_FILE"), AutoApprovalPolicy.blockedActions(granted, steps))
     }
 
     @Test
     fun `grantable excludes neverAutoApprove and unknown actions`() {
         assertTrue(AutoApprovalPolicy.isGrantable("SEND_SMS"))
-        assertFalse(AutoApprovalPolicy.isGrantable("PAY_UPI"))
+        assertFalse(AutoApprovalPolicy.isGrantable("DELETE_FILE"))
         assertFalse(AutoApprovalPolicy.isGrantable("NOT_A_REAL_ACTION"))
     }
 
@@ -82,9 +82,9 @@ class AutoApprovalPolicyTest {
 
     @Test
     fun `AUTO blocks neverAutoApprove fallback even if somehow granted`() {
-        val steps = listOf(step("s0", "WEB_SEARCH", fallback = "PAY_UPI"))
+        val steps = listOf(step("s0", "WEB_SEARCH", fallback = "DELETE_FILE"))
         assertFalse(
-            AutoApprovalPolicy.shouldAutoApprove(AutoMode.AUTO, granted + "PAY_UPI", Plan("p1", "test", "1m", 1, steps))
+            AutoApprovalPolicy.shouldAutoApprove(AutoMode.AUTO, granted + "DELETE_FILE", Plan("p1", "test", "1m", 1, steps))
         )
     }
 

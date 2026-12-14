@@ -14,7 +14,6 @@ import com.opendroid.ai.core.security.CredentialStoreResult
 import com.opendroid.ai.core.security.ProviderCredentialId
 import com.opendroid.ai.core.security.ProviderCredentialRecoveryState
 import com.opendroid.ai.core.security.ProviderCredentialStore
-import com.opendroid.ai.core.service.McpConfigStore
 import com.opendroid.ai.core.settings.AppSettingsStore
 import com.opendroid.ai.data.db.OpenDroidDatabase
 import com.opendroid.ai.data.models.LLMConfig
@@ -137,7 +136,7 @@ class SettingsViewModelModelSelectionTest {
 
         viewModel.updateActiveModel("gpt-4o-mini")
         viewModel.updateActiveProvider("Groq")
-        viewModel.updateActiveProvider("Google Gemini")
+        viewModel.updateActiveProvider("DeepSeek")
 
         pumpUntil("pick flushed") { stored().selectedModelFor("OpenAI") == "gpt-4o-mini" }
         // Let every launched save land, in whatever order it resumes.
@@ -146,9 +145,9 @@ class SettingsViewModelModelSelectionTest {
             Thread.sleep(20)
         }
 
-        assertEquals("Google Gemini", stored().activeProvider)
+        assertEquals("DeepSeek", stored().activeProvider)
         assertEquals("gpt-4o-mini", stored().selectedModelFor("OpenAI"))
-        assertEquals("Google Gemini", viewModel.llmConfig.value.activeProvider)
+        assertEquals("DeepSeek", viewModel.llmConfig.value.activeProvider)
     }
 
     private fun viewModel() = SettingsViewModel(
@@ -160,8 +159,7 @@ class SettingsViewModelModelSelectionTest {
         modelRepository = ModelRepository(context, database.modelDao(), settings, OnDeviceEngineReleaser { }),
         okHttpClient = OkHttpClient(),
         providerCredentialStore = EmptyProviderCredentialStore(),
-        appSettingsStore = NoOpAppSettingsStore(),
-        mcpConfigStore = McpConfigStore(context)
+        appSettingsStore = NoOpAppSettingsStore()
     )
 
     private fun stored(): LLMConfig = runBlocking { settings.llmConfig.first() }

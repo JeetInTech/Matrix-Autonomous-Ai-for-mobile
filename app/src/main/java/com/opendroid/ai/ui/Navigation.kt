@@ -45,18 +45,9 @@ object OpenDroidRoutes {
     const val SPLASH = "splash"
     const val ONBOARDING = "onboarding"
     const val MAIN = "main"
-    const val BENCHMARK = "benchmark"
-    const val PRIVACY_POLICY = "privacy_policy"
-    const val TERMS_OF_USE = "terms_of_use"
-    const val HELP_CENTER = "help_center"
-    const val LICENSE = "license"
-    const val ABOUT = "about"
-    const val AUTO_REPLY_SETTINGS = "auto_reply_settings"
     const val NOTIFICATION_HISTORY = "notification_history"
     const val PERMISSIONS = "permissions"
     const val CRASH_LOG = "crash_log"
-    const val ROUTINES = "routines"
-    const val SOCIAL = "social"
 }
 
 /**
@@ -139,98 +130,8 @@ fun OpenDroidNavigation(
 
         composable(OpenDroidRoutes.MAIN) {
             MainDashboard(
-                onNavigateToBenchmark = {
-                    navController.navigate(OpenDroidRoutes.BENCHMARK)
-                },
-                onNavigateToPrivacyPolicy = {
-                    navController.navigate(OpenDroidRoutes.PRIVACY_POLICY)
-                },
-                onNavigateToTermsOfUse = {
-                    navController.navigate(OpenDroidRoutes.TERMS_OF_USE)
-                },
-                onNavigateToHelpCenter = {
-                    navController.navigate(OpenDroidRoutes.HELP_CENTER)
-                },
-                onNavigateToLicense = {
-                    navController.navigate(OpenDroidRoutes.LICENSE)
-                },
-                onNavigateToAbout = {
-                    navController.navigate(OpenDroidRoutes.ABOUT)
-                },
-                onNavigateToAutoReply = {
-                    navController.navigate(OpenDroidRoutes.AUTO_REPLY_SETTINGS)
-                },
-                onNavigateToNotificationHistory = {
-                    navController.navigate(OpenDroidRoutes.NOTIFICATION_HISTORY)
-                },
                 onNavigateToPermissions = {
                     navController.navigate(OpenDroidRoutes.PERMISSIONS)
-                },
-                onNavigateToCrashLog = {
-                    navController.navigate(OpenDroidRoutes.CRASH_LOG)
-                },
-                onNavigateToRoutines = {
-                    navController.navigate(OpenDroidRoutes.ROUTINES)
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.BENCHMARK) {
-            val settingsViewModel: SettingsViewModel = hiltViewModel()
-            BenchmarkScreen(
-                viewModel = settingsViewModel,
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.PRIVACY_POLICY) {
-            PrivacyPolicyScreen(
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.ABOUT) {
-            AboutScreen(
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.TERMS_OF_USE) {
-            TermsOfUseScreen(
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.HELP_CENTER) {
-            HelpCenterScreen(
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.LICENSE) {
-            LicenseScreen(
-                onNavigateBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.AUTO_REPLY_SETTINGS) {
-            val autoReplyViewModel = hiltViewModel<AutoReplyViewModel>()
-            AutoReplySettingsScreen(
-                viewModel = autoReplyViewModel,
-                onBack = {
-                    navController.popBackStack()
                 }
             )
         }
@@ -262,48 +163,20 @@ fun OpenDroidNavigation(
                 }
             )
         }
-
-        composable(OpenDroidRoutes.ROUTINES) {
-            val routineViewModel: com.opendroid.ai.ui.viewmodel.RoutineViewModel = hiltViewModel()
-            com.opendroid.ai.ui.screens.RoutinesScreen(
-                viewModel = routineViewModel,
-                onBack = {
-                    navController.popBackStack()
-                }
-            )
-        }
-
-        composable(OpenDroidRoutes.SOCIAL) {
-            val socialViewModel: SocialViewModel = hiltViewModel()
-            SocialScreen(viewModel = socialViewModel)
-        }
     }
 }
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Chat : Screen("chat", "Chat", Icons.Default.Chat)
     object Skills : Screen("skills", "Skills", Icons.Default.Bolt)
-    object Plan : Screen("plan", "Plan", Icons.Default.List)
     object Memory : Screen("memory", "Memory", Icons.Default.Star)
-    object Social : Screen("social", "Social", Icons.Default.Share)
-    object Macros : Screen("macros", "Macros", Icons.Default.Build)
     object History : Screen("history", "Logs", Icons.Default.History)
     object Settings : Screen("settings", "Settings", Icons.Default.Settings)
 }
 
 @Composable
 fun MainDashboard(
-    onNavigateToBenchmark: () -> Unit,
-    onNavigateToPrivacyPolicy: () -> Unit,
-    onNavigateToTermsOfUse: () -> Unit,
-    onNavigateToHelpCenter: () -> Unit,
-    onNavigateToLicense: () -> Unit,
-    onNavigateToAbout: () -> Unit,
-    onNavigateToAutoReply: () -> Unit = {},
-    onNavigateToNotificationHistory: () -> Unit = {},
-    onNavigateToPermissions: () -> Unit = {},
-    onNavigateToCrashLog: () -> Unit = {},
-    onNavigateToRoutines: () -> Unit = {}
+    onNavigateToPermissions: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -332,10 +205,7 @@ fun MainDashboard(
     var currentTab by remember { mutableStateOf<Screen>(Screen.Chat) }
 
     val chatViewModel: ChatViewModel = hiltViewModel()
-    val planViewModel: PlanViewModel = hiltViewModel()
     val memoryViewModel: MemoryViewModel = hiltViewModel()
-    val socialViewModel: SocialViewModel = hiltViewModel()
-    val macroViewModel: MacroViewModel = hiltViewModel()
     val historyViewModel: HistoryViewModel = hiltViewModel()
     val settingsViewModel: SettingsViewModel = hiltViewModel()
 
@@ -343,7 +213,6 @@ fun MainDashboard(
         Screen.Chat,
         Screen.Skills,
         Screen.Memory,
-        Screen.Macros,
         Screen.History,
         Screen.Settings
     )
@@ -459,27 +328,11 @@ fun MainDashboard(
                             onOpenDrawer = { scope.launch { drawerState.open() } }
                         )
                         Screen.Skills -> SkillsScreen()
-                        Screen.Plan -> PlanScreen(viewModel = planViewModel)
                         Screen.Memory -> MemoryScreen(viewModel = memoryViewModel)
-                        Screen.Social -> SocialScreen(viewModel = socialViewModel)
-                        Screen.Macros -> MacrosScreen(
-                            viewModel = macroViewModel,
-                            onNavigateToRoutines = onNavigateToRoutines
-                        )
                         Screen.History -> LogsScreen(viewModel = historyViewModel)
                         Screen.Settings -> SettingsScreen(
                             viewModel = settingsViewModel,
-                            onNavigateToBenchmark = onNavigateToBenchmark,
-                            onNavigateToPrivacyPolicy = onNavigateToPrivacyPolicy,
-                            onNavigateToTermsOfUse = onNavigateToTermsOfUse,
-                            onNavigateToHelpCenter = onNavigateToHelpCenter,
-                            onNavigateToLicense = onNavigateToLicense,
-                            onNavigateToAbout = onNavigateToAbout,
-                            onNavigateToAutoReply = onNavigateToAutoReply,
-                            onNavigateToNotificationHistory = onNavigateToNotificationHistory,
-                            onNavigateToPermissions = onNavigateToPermissions,
-                            onNavigateToCrashLog = onNavigateToCrashLog,
-                            onNavigateToRoutines = onNavigateToRoutines
+                            onNavigateToPermissions = onNavigateToPermissions
                         )
                     }
                 }

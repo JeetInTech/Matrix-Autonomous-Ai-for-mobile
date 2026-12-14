@@ -25,7 +25,7 @@ class OpenRouterProvider @Inject constructor(
 ) : LLMProvider {
 
     override val name: String = "OpenRouter"
-    override val availableModels: List<String> = listOf("google/gemini-2.0-flash-exp:free", "meta-llama/llama-3-8b-instruct:free", "gryphe/mythomax-l2-13b:free")
+    override val availableModels: List<String> = listOf("openrouter/auto", "meta-llama/llama-3.3-70b-instruct:free", "meta-llama/llama-3-8b-instruct:free")
 
     private val gson = Gson()
     private val mediaType = "application/json; charset=utf-8".toMediaType()
@@ -40,7 +40,7 @@ class OpenRouterProvider @Inject constructor(
 
         val messagesList = request.messages.toOpenAIMessages(request.systemPrompt)
 
-        val selectedModel = request.model?.takeIf { it.isNotBlank() } ?: "google/gemini-2.0-flash-exp:free"
+        val selectedModel = request.model?.takeIf { it.isNotBlank() } ?: "openrouter/auto"
 
         val requestBodyMap = mutableMapOf<String, Any>(
             "model" to selectedModel,
@@ -56,8 +56,8 @@ class OpenRouterProvider @Inject constructor(
         val httpRequest = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", "Bearer $apiKey")
-            .header("HTTP-Referer", "https://opendroid.ai")
-            .header("X-Title", "OpenDroid")
+            .header("HTTP-Referer", "https://matrix-ai.local")
+            .header("X-Title", "Matrix")
             .post(bodyJson.toRequestBody(mediaType))
             .build()
 

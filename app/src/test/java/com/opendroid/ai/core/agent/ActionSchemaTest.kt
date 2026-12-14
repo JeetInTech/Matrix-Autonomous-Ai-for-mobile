@@ -44,7 +44,7 @@ class ActionSchemaTest {
             Triple("SEND_WHATSAPP", mapOf("contact" to "<contact>", "message" to "hi"), "contact"),
             Triple("SEND_WHATSAPP_GROUP", mapOf("groupName" to "Family", "message" to "..."), "message"),
             Triple("SEND_TELEGRAM", mapOf("contact" to "@bob", "message" to "{{s1}}"), "message"),
-            Triple("SEND_EMAIL", mapOf("to" to "a@b.c", "subject" to "Hi", "body" to "null"), "body")
+            Triple("SEND_SMS", mapOf("contact" to "Mom", "message" to "null"), "message")
         )
         cases.forEach { (action, params, missing) ->
             val (result, _) = ActionSchema.validateParams(action, params)
@@ -64,16 +64,16 @@ class ActionSchemaTest {
     }
 
     @Test
-    fun `a JSON steps array for a macro is a value, not a bracket placeholder`() {
+    fun `a JSON array string written to file content is a value, not a bracket placeholder`() {
         listOf(
             """[{"action":"OPEN_APP","params":{"appName":"Spotify"}}]""",
             """[{"action":"SEND_SMS","params":{"contact":"Mom","message":"${'$'}${'$'}s1"}}]"""
-        ).forEach { steps ->
+        ).forEach { content ->
             val (result, enriched) = ActionSchema.validateParams(
-                "CREATE_MACRO", mapOf("name" to "Morning", "steps" to steps)
+                "WRITE_FILE", mapOf("filePath" to "notes.json", "content" to content)
             )
-            assertEquals(steps, ActionSchema.ValidationResult.Valid, result)
-            assertEquals(steps, enriched["steps"])
+            assertEquals(content, ActionSchema.ValidationResult.Valid, result)
+            assertEquals(content, enriched["content"])
         }
     }
 
@@ -92,31 +92,22 @@ class ActionSchemaTest {
     }
 
     @Test
-    fun `check balance app is optional and restricted to supported payment apps`() {
-        val app = ActionSchema.getAction("CHECK_BALANCE")!!.params.single()
+    fun `video call app is optional and restricted to supported video apps`() {
+        val app = ActionSchema.getAction("MAKE_VIDEO_CALL")!!.params.first { it.name == "app" }
 
         assertEquals("app", app.name)
         assertEquals(ParamType.ENUM, app.type)
         assertFalse(app.required)
-        assertEquals(listOf("gpay", "phonepe", "paytm"), app.enumValues)
-        assertEquals("gpay", app.defaultValue)
+        assertEquals(listOf("whatsapp", "meet", "zoom"), app.enumValues)
+        assertEquals("whatsapp", app.defaultValue)
 
-        val (defaultResult, defaultParams) = ActionSchema.validateParams("CHECK_BALANCE", emptyMap())
+        val (defaultResult, defaultParams) = ActionSchema.validateParams("MAKE_VIDEO_CALL", mapOf("contact" to "Mom"))
         assertTrue(defaultResult is ActionSchema.ValidationResult.Valid)
-        assertEquals("gpay", defaultParams["app"])
-
-        listOf("gpay", "phonepe", "paytm").forEach { value ->
-            val (result, enriched) = ActionSchema.validateParams(
-                "CHECK_BALANCE",
-                mapOf("app" to value)
-            )
-            assertTrue(result is ActionSchema.ValidationResult.Valid)
-            assertEquals(value, enriched["app"])
-        }
+        assertEquals("whatsapp", defaultParams["app"])
 
         val (invalidResult, _) = ActionSchema.validateParams(
-            "CHECK_BALANCE",
-            mapOf("app" to "paypal")
+            "MAKE_VIDEO_CALL",
+            mapOf("contact" to "Mom", "app" to "skype")
         )
         assertTrue(invalidResult is ActionSchema.ValidationResult.InvalidParam)
     }
@@ -140,19 +131,17 @@ class ActionSchemaTest {
 
     @Test
     fun `an invalid value for a param with a default is not treated as missing`() {
-        // Folding it into "missing" let the dispatcher apply defaults to the original
-        // params, so the bad value reached a handler that reads anything but "off" as flip.
-        val (result, _) = ActionSchema.validateParams("AUTO_REPLY_TOGGLE", mapOf("state" to "banana"))
+        val (result, _) = ActionSchema.validateParams("TOGGLE_WIFI", mapOf("state" to "banana"))
         assertTrue(result is ActionSchema.ValidationResult.InvalidParam)
     }
 
     @Test
     fun `enabled and disabled are synonyms for on and off`() {
-        val (disabled, offParams) = ActionSchema.validateParams("AUTO_REPLY_TOGGLE", mapOf("state" to "disabled"))
+        val (disabled, offParams) = ActionSchema.validateParams("TOGGLE_WIFI", mapOf("state" to "disabled"))
         assertTrue(disabled is ActionSchema.ValidationResult.Valid)
         assertEquals("off", offParams["state"])
 
-        val (enabled, onParams) = ActionSchema.validateParams("AUTO_REPLY_TOGGLE", mapOf("state" to "Enabled"))
+        val (enabled, onParams) = ActionSchema.validateParams("TOGGLE_WIFI", mapOf("state" to "Enabled"))
         assertTrue(enabled is ActionSchema.ValidationResult.Valid)
         assertEquals("on", onParams["state"])
     }

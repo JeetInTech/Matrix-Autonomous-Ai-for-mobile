@@ -28,7 +28,6 @@ import javax.inject.Singleton
 class LLMProviderFactory @Inject constructor(
     private val claudeProvider: Provider<ClaudeProvider>,
     private val openAIProvider: Provider<OpenAIProvider>,
-    private val geminiProvider: Provider<GeminiProvider>,
     private val mistralProvider: Provider<MistralProvider>,
     private val groqProvider: Provider<GroqProvider>,
     private val ollamaProvider: Provider<OllamaProvider>,
@@ -75,7 +74,6 @@ class LLMProviderFactory @Inject constructor(
         val rawProvider = when (name) {
             "Anthropic Claude" -> claudeProvider.get()
             "OpenAI" -> openAIProvider.get()
-            "Google Gemini" -> geminiProvider.get()
             "Mistral AI" -> mistralProvider.get()
             "Groq" -> groqProvider.get()
             "Ollama" -> ollamaProvider.get()
@@ -147,8 +145,8 @@ class LLMProviderFactory @Inject constructor(
             add(activeName)
             config.fallbackProviders.map(ProviderCatalog::canonicalName).forEach { add(it) }
             listOf(
-                "Google Gemini",
                 "Groq",
+                "DeepSeek",
                 "OpenRouter",
                 "Mistral AI",
                 "OpenAI",
@@ -190,7 +188,6 @@ class LLMProviderFactory @Inject constructor(
             else -> {
                 val model = config.selectedModelFor(provider)
                 !ProviderCatalog.requiresApiKey(provider) ||
-                    (provider == "Google Gemini" && model == "gemini-nano") ||
                     config.apiKeys[provider].orEmpty().isNotBlank()
             }
         }
@@ -322,7 +319,6 @@ class WrappedLLMProvider(
         val apiKey = config.apiKeys[provider].orEmpty()
 
         if (ProviderCatalog.requiresApiKey(provider) &&
-            !(provider == "Google Gemini" && model == "gemini-nano") &&
             apiKey.isBlank()
         ) {
             throw LLMErrorMapper.authMissing(provider, model)
@@ -409,9 +405,9 @@ class WrappedLLMProvider(
         if (!isQuotaOrRateLimit(failure)) return null
         val canonical = ProviderCatalog.canonicalName(providerName)
         val alternatives = when (canonical) {
-            "Google Gemini" -> listOf("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash")
-            "Groq" -> listOf("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
-            "OpenRouter" -> listOf("meta-llama/llama-3.3-70b-instruct:free", "openrouter/auto")
+            "Groq" -> listOf("openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile")
+            "DeepSeek" -> listOf("deepseek-chat", "deepseek-reasoner")
+            "OpenRouter" -> listOf("openrouter/auto", "meta-llama/llama-3.3-70b-instruct:free")
             "Mistral AI" -> listOf("mistral-small-latest", "mistral-large-latest")
             else -> emptyList()
         }

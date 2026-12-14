@@ -15,16 +15,11 @@ import kotlinx.coroutines.delay
 import com.opendroid.ai.core.agent.AgentLoop
 import com.opendroid.ai.core.agent.AgentState
 import com.opendroid.ai.core.agent.PlanApprovalSummary
-import com.opendroid.ai.core.voice.ApprovalListenGate
 import com.opendroid.ai.core.voice.ContinuousVoiceLoopEngine
-import com.opendroid.ai.core.voice.GeminiLiveVoiceClient
 import com.opendroid.ai.core.voice.SpeakerVerificationEngine
-import com.opendroid.ai.core.voice.SpeechRecognitionEngine
 import com.opendroid.ai.core.voice.TextToSpeechEngine
 import com.opendroid.ai.core.voice.VoiceApprovalIntent
-import com.opendroid.ai.core.voice.PendingApprovalListen
 import com.opendroid.ai.core.voice.VoiceApprovalParser
-import com.opendroid.ai.core.voice.WakeWordDetector
 import com.opendroid.ai.data.models.Plan
 import com.opendroid.ai.data.repository.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
@@ -47,26 +42,15 @@ class OpenDroidService : Service() {
     lateinit var settingsRepository: SettingsRepository
 
     @Inject
-    lateinit var mcpServer: McpServer
-
-    @Inject
-    lateinit var geminiLiveVoiceClient: GeminiLiveVoiceClient
-
-    @Inject
     lateinit var speakerVerificationEngine: SpeakerVerificationEngine
 
     @Inject
     lateinit var continuousVoiceLoopEngine: ContinuousVoiceLoopEngine
 
-    private lateinit var wakeWordDetector: WakeWordDetector
-    private lateinit var speechRecognitionEngine: SpeechRecognitionEngine
     private lateinit var textToSpeechEngine: TextToSpeechEngine
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private var showFloatingButton = false
     private var voiceLoopActive = false
-    private val pendingApprovalListen = PendingApprovalListen()
-    private val approvalListenGate = ApprovalListenGate()
     private var foregroundStarted = false
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -110,9 +94,6 @@ class OpenDroidService : Service() {
             return
         }
 
-        // Initialize engines
-        wakeWordDetector = WakeWordDetector(this)
-        speechRecognitionEngine = SpeechRecognitionEngine(this)
         textToSpeechEngine = TextToSpeechEngine(this, settingsRepository).also {
             it.prewarmKokoroAsync()
         }
@@ -121,15 +102,11 @@ class OpenDroidService : Service() {
         agentLoop.onSpeakCallback = { text ->
             continuousVoiceLoopEngine.recordSpokenOutput(text)
             continuousVoiceLoopEngine.pauseForSpeech()
-            geminiLiveVoiceClient.setMicPaused(true)
             textToSpeechEngine.speak(text)
         }
-        // Stop and Clear cancel the task; speech already playing or still being fetched
-        // must stop with it.
+        // Stop and Clear cancel the task; speech already playing must stop with it.
         agentLoop.onStopSpeakingCallback = {
-            approvalListenGate.disarm()
             textToSpeechEngine.stop()
-            geminiLiveVoiceClient.setMicPaused(false)
         }
         // Ensure the mic always recovers if a turn completes/errors without emitting speech.
         agentLoop.onTurnFinishedCallback = { spokeSomething ->
@@ -149,17 +126,12 @@ class OpenDroidService : Service() {
             }
         }
 
-        // Set TTS completion listener to transition back to Idle
-        textToSpeechEngine.onCompletionListener = { utteranceId ->
-            geminiLiveVoiceClient.setMicPaused(false)
-            // Only Speaking resets to Idle - speech that happens to play while a
-            // plan sits in PlanProposed must not knock the approval gate over.
+        // Set TTS completion listener to transition back to Listening / Idle
+        textToSpeechEngine.onCompletionListener = { _ ->
             if (agentLoop.agentState.value is AgentState.Speaking) {
                 agentLoop.setAgentState(AgentState.Idle)
             }
-            if (approvalListenGate.onUtteranceDone(utteranceId)) {
-                pendingApprovalListen.take()?.let { planId -> startListeningForApproval(planId) }
-            } else if (voiceLoopActive && !_isMutedFlow.value) {
+            if (voiceLoopActive && !_isMutedFlow.value) {
                 serviceScope.launch {
                     // Wait for speaker hardware tail to drain so Kokoro never triggers self-echo.
                     delay(480L)
@@ -171,43 +143,19 @@ class OpenDroidService : Service() {
             }
         }
 
-        mcpServer.start()
-
         serviceScope.launch {
             continuousVoiceLoopEngine.micLevelFlow.collectLatest { lvl ->
                 _micLevelFlow.value = lvl
             }
         }
 
-        // Keep microphone silent in background until voice session starts (avoids Android SpeechRecognizer beeps)
-        serviceScope.launch {
-            settingsRepository.llmConfig.collectLatest { config ->
-                showFloatingButton = config.showFloatingButton
-                wakeWordDetector.stopListening()
-            }
-        }
-
-        // Hands-free plan approval (upstream issue 18 spec, voice section):
-        // speak the prompt once per proposal; auto-listen for the reply only in
-        // wake-word mode, where the user is known to be voice-driven. Keyed on the
-        // whole plan: a re-evaluation can propose the same planId again mid-run,
-        // and that second proposal must not wait in silence.
+        // Speak pending plan prompt once if an ungranted plan ever requires user approval.
         serviceScope.launch {
             var promptedPlan: Plan? = null
             agentLoop.agentState.collectLatest { state ->
-                pendingApprovalListen.onAgentState(state)
                 if (state is AgentState.PlanProposed && state.plan != promptedPlan) {
                     promptedPlan = state.plan
-                    // Armed with the prompt's own id before it is queued, so only the
-                    // prompt finishing opens the mic, never an earlier utterance.
-                    val promptId = UUID.randomUUID().toString()
-                    if (!showFloatingButton && !voiceLoopActive) {
-                        pendingApprovalListen.arm(state.plan.planId)
-                        approvalListenGate.armFor(promptId)
-                    } else {
-                        approvalListenGate.disarm()
-                    }
-                    textToSpeechEngine.speak(PlanApprovalSummary.spokenPrompt(state.plan), utteranceId = promptId)
+                    textToSpeechEngine.speak(PlanApprovalSummary.spokenPrompt(state.plan))
                 }
             }
         }
@@ -228,21 +176,12 @@ class OpenDroidService : Service() {
         }
     }
 
-    private fun startWakeWordDetection() {
-        // Wake-word passive polling via Android SpeechRecognizer causes repeated recording beeps;
-        // silent VAD voice-to-voice runs via ContinuousVoiceLoopEngine when voice session is active.
-        wakeWordDetector.stopListening()
-    }
-
     private fun startVoiceToVoiceSession() {
         _isMutedFlow.value = false
-        wakeWordDetector.stopListening()
         // Never restart or run a second voice engine if fast continuous voice is already running.
         if (voiceLoopActive && continuousVoiceLoopEngine.isRunning()) {
             return
         }
-        // Single-voice baton: ensure Gemini Live WebSocket is stopped before starting fast voice loop.
-        geminiLiveVoiceClient.stopSession()
         textToSpeechEngine.stop()
 
         val upgraded = startForegroundCompat()
@@ -316,77 +255,11 @@ class OpenDroidService : Service() {
         )
     }
 
-    private fun startListeningForQuery(continuous: Boolean = false) {
-        if (_isMutedFlow.value) return
-        // Temporarily pause wake word to avoid hearing itself
-        wakeWordDetector.stopListening()
-
-        // Set agent state to Listening
-        agentLoop.setAgentState(AgentState.Listening)
-
-        // Start speech recognizer for query input
-        speechRecognitionEngine.startListening(
-            onResult = { query ->
-                if (query.isNotBlank()) {
-                    agentLoop.processQuery(query, this)
-                } else if (continuous && voiceLoopActive && !_isMutedFlow.value) {
-                    startListeningForQuery(continuous = true)
-                    return@startListening
-                }
-                if (!continuous && !showFloatingButton && !_isMutedFlow.value) {
-                    startWakeWordDetection()
-                } else if (!continuous) {
-                    agentLoop.setAgentState(AgentState.Idle)
-                }
-            },
-            onError = { _ ->
-                if (continuous && voiceLoopActive && !_isMutedFlow.value) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        if (voiceLoopActive && !_isMutedFlow.value) {
-                            startListeningForQuery(continuous = true)
-                        }
-                    }, 900L)
-                } else {
-                    agentLoop.setAgentState(AgentState.Idle)
-                    if (!showFloatingButton && !_isMutedFlow.value) {
-                        startWakeWordDetection()
-                    }
-                }
-            }
-        )
-    }
-
-    /**
-     * One-shot reply capture after the spoken approval prompt. Unrecognized
-     * speech (or an error) is a deliberate no-op: the plan stays in
-     * PlanProposed with the visual modal still on screen. Never a grant path -
-     * nothing spoken may widen the allowlist.
-     */
-    private fun startListeningForApproval(planId: String) {
-        wakeWordDetector.stopListening()
-        speechRecognitionEngine.startListening(
-            onResult = { utterance ->
-                when (VoiceApprovalParser.parse(utterance)) {
-                    VoiceApprovalIntent.APPROVE -> agentLoop.approveProposedPlan(this, planId)
-                    VoiceApprovalIntent.REJECT -> agentLoop.rejectProposedPlan()
-                    VoiceApprovalIntent.NONE -> Unit
-                }
-                if (!showFloatingButton) startWakeWordDetection()
-            },
-            onError = { _ ->
-                if (!showFloatingButton) startWakeWordDetection()
-            }
-        )
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // The service is already stopping; a sticky restart would only be refused again.
         if (!foregroundStarted) return START_NOT_STICKY
         when (intent?.action) {
-            ACTION_TRIGGER_RECORD -> {
-                _isMutedFlow.value = false
-                startListeningForQuery(continuous = false)
-            }
+            ACTION_TRIGGER_RECORD,
             ACTION_START_LIVE_VOICE -> {
                 startVoiceToVoiceSession()
             }
@@ -394,7 +267,6 @@ class OpenDroidService : Service() {
                 voiceLoopActive = false
                 _isVoiceBackupActive.value = false
                 continuousVoiceLoopEngine.stop()
-                geminiLiveVoiceClient.stopSession()
                 releaseVoiceWakeLock()
                 agentLoop.setAgentState(AgentState.Idle)
             }
@@ -404,10 +276,7 @@ class OpenDroidService : Service() {
                 _isVoiceBackupActive.value = false
                 continuousVoiceLoopEngine.stop()
                 continuousVoiceLoopEngine.clearEchoHistory()
-                geminiLiveVoiceClient.stopSession()
-                speechRecognitionEngine.cancel()
                 textToSpeechEngine.stop()
-                wakeWordDetector.stopListening()
                 releaseVoiceWakeLock()
                 agentLoop.setAgentState(AgentState.Idle)
             }
@@ -417,10 +286,7 @@ class OpenDroidService : Service() {
                 _isVoiceBackupActive.value = false
                 continuousVoiceLoopEngine.stop()
                 continuousVoiceLoopEngine.clearEchoHistory()
-                geminiLiveVoiceClient.stopSession()
-                speechRecognitionEngine.cancel()
                 textToSpeechEngine.stop()
-                wakeWordDetector.stopListening()
                 releaseVoiceWakeLock()
                 agentLoop.setAgentState(AgentState.Idle)
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -439,11 +305,7 @@ class OpenDroidService : Service() {
         serviceScope.cancel()
         releaseVoiceWakeLock()
         if (!foregroundStarted) return
-        geminiLiveVoiceClient.stopSession()
         continuousVoiceLoopEngine.stop()
-        mcpServer.stop()
-        wakeWordDetector.destroy()
-        speechRecognitionEngine.destroy()
         textToSpeechEngine.destroy()
     }
 

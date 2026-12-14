@@ -13,7 +13,6 @@ import com.opendroid.ai.core.security.CredentialStoreResult
 import com.opendroid.ai.core.security.ProviderCredentialId
 import com.opendroid.ai.core.security.ProviderCredentialRecoveryState
 import com.opendroid.ai.core.security.ProviderCredentialStore
-import com.opendroid.ai.data.models.AutoReplyConfig
 import com.opendroid.ai.data.models.LLMConfig
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -46,13 +45,14 @@ sealed interface ProviderCredentialPersistenceState {
 class SettingsRepository internal constructor(
     private val dataStore: DataStore<Preferences>,
     private val providerCredentialStore: ProviderCredentialStore,
-    private val runStartupMigration: Boolean
+    private val runStartupMigration: Boolean,
+    private val includeBuiltInDefaults: Boolean = runStartupMigration
 ) {
     @Inject
     constructor(
         @ApplicationContext context: Context,
         providerCredentialStore: ProviderCredentialStore
-    ) : this(context.dataStore, providerCredentialStore, runStartupMigration = true)
+    ) : this(context.dataStore, providerCredentialStore, runStartupMigration = true, includeBuiltInDefaults = true)
 
     private val json = Json { ignoreUnknownKeys = true }
     private val llmConfigKey = stringPreferencesKey("llm_config")
@@ -82,9 +82,9 @@ class SettingsRepository internal constructor(
         }
     }
 
-    private fun builtInDefaultKeys(): Map<String, String> = buildMap {
-        com.opendroid.ai.BuildConfig.MATRIX_GEMINI_KEY.takeIf { it.isNotBlank() }?.let { put("Google Gemini", it) }
+    private fun builtInDefaultKeys(): Map<String, String> = if (!includeBuiltInDefaults) emptyMap() else buildMap {
         com.opendroid.ai.BuildConfig.MATRIX_GROQ_KEY.takeIf { it.isNotBlank() }?.let { put("Groq", it) }
+        com.opendroid.ai.BuildConfig.MATRIX_DEEPSEEK_KEY.takeIf { it.isNotBlank() }?.let { put("DeepSeek", it) }
         com.opendroid.ai.BuildConfig.MATRIX_OPENROUTER_KEY.takeIf { it.isNotBlank() }?.let { put("OpenRouter", it) }
         com.opendroid.ai.BuildConfig.MATRIX_MISTRAL_KEY.takeIf { it.isNotBlank() }?.let { put("Mistral AI", it) }
     }
@@ -276,42 +276,9 @@ class SettingsRepository internal constructor(
         val state: ProviderCredentialPersistenceState
     ) : RuntimeException(null, null, false, false)
 
-    // Auto-reply preference keys
-    private val autoReplyGlobalKey = booleanPreferencesKey("auto_reply_global")
-    private val autoReplyWhatsAppKey = booleanPreferencesKey("auto_reply_whatsapp")
-    private val autoReplyTelegramKey = booleanPreferencesKey("auto_reply_telegram")
-    private val autoReplyDiscordKey = booleanPreferencesKey("auto_reply_discord")
-    private val autoReplySmsKey = booleanPreferencesKey("auto_reply_sms")
-    private val autoReplyEmailKey = booleanPreferencesKey("auto_reply_email")
-    private val autoReplyDelayKey = intPreferencesKey("auto_reply_delay_minutes")
-    private val autoReplyBlacklistKey = stringSetPreferencesKey("auto_reply_blacklist")
-    private val autoReplyWhitelistKey = stringSetPreferencesKey("auto_reply_whitelist")
-    private val autoReplyCustomPromptKey = stringPreferencesKey("auto_reply_custom_prompt")
-    private val autoReplyCustomReplyKey = stringPreferencesKey("auto_reply_custom_reply")
-    private val autoReplyMaxPerHourKey = intPreferencesKey("auto_reply_max_per_hour")
-
     val llmConfig: Flow<LLMConfig> = dataStore.data
         .map { preferences -> mergeSecretsForRead(decodeConfig(preferences[llmConfigKey])) }
         .flowOn(Dispatchers.IO)
-
-    val autoReplyConfig: Flow<AutoReplyConfig> = dataStore.data.map { preferences ->
-        AutoReplyConfig(
-            // Auto-reply is opt-in (see AutoReplyConfig): default OFF until the
-            // user explicitly enables each channel.
-            globalEnabled = preferences[autoReplyGlobalKey] ?: false,
-            whatsappEnabled = preferences[autoReplyWhatsAppKey] ?: false,
-            telegramEnabled = preferences[autoReplyTelegramKey] ?: false,
-            discordEnabled = preferences[autoReplyDiscordKey] ?: false,
-            smsEnabled = preferences[autoReplySmsKey] ?: false,
-            emailEnabled = preferences[autoReplyEmailKey] ?: false,
-            replyDelayMinutes = preferences[autoReplyDelayKey] ?: 15,
-            blacklistedContacts = preferences[autoReplyBlacklistKey] ?: emptySet(),
-            whitelistedContacts = preferences[autoReplyWhitelistKey] ?: emptySet(),
-            customPrompt = preferences[autoReplyCustomPromptKey],
-            customReplyText = preferences[autoReplyCustomReplyKey],
-            maxRepliesPerContactPerHour = preferences[autoReplyMaxPerHourKey] ?: 3
-        )
-    }
 
     suspend fun updateConfig(
         update: (LLMConfig) -> LLMConfig
@@ -365,31 +332,6 @@ class SettingsRepository internal constructor(
             val fetchMap = current.lastModelFetch.toMutableMap()
             fetchMap[provider] = System.currentTimeMillis()
             current.copy(modelCache = cache, lastModelFetch = fetchMap)
-        }
-    }
-
-    suspend fun updateAutoReplyConfig(config: AutoReplyConfig) {
-        dataStore.edit { preferences ->
-            preferences[autoReplyGlobalKey] = config.globalEnabled
-            preferences[autoReplyWhatsAppKey] = config.whatsappEnabled
-            preferences[autoReplyTelegramKey] = config.telegramEnabled
-            preferences[autoReplyDiscordKey] = config.discordEnabled
-            preferences[autoReplySmsKey] = config.smsEnabled
-            preferences[autoReplyEmailKey] = config.emailEnabled
-            preferences[autoReplyDelayKey] = config.replyDelayMinutes
-            preferences[autoReplyBlacklistKey] = config.blacklistedContacts
-            preferences[autoReplyWhitelistKey] = config.whitelistedContacts
-            if (config.customPrompt != null) {
-                preferences[autoReplyCustomPromptKey] = config.customPrompt
-            } else {
-                preferences.remove(autoReplyCustomPromptKey)
-            }
-            if (config.customReplyText != null) {
-                preferences[autoReplyCustomReplyKey] = config.customReplyText
-            } else {
-                preferences.remove(autoReplyCustomReplyKey)
-            }
-            preferences[autoReplyMaxPerHourKey] = config.maxRepliesPerContactPerHour
         }
     }
 }

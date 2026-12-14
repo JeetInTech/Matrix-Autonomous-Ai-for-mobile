@@ -22,11 +22,8 @@ object ActionRiskPolicy {
         definition.category == ActionCategory.ADVANCED -> ActionRisk.ADVANCED_CONTROL
         definition.category in setOf(
             ActionCategory.COMMUNICATION,
-            ActionCategory.FINANCE,
-            ActionCategory.SMART_HOME,
             ActionCategory.TRANSPORT
         ) -> ActionRisk.SENSITIVE
-        definition.category == ActionCategory.SOCIAL -> ActionRisk.REVERSIBLE
         definition.category in setOf(ActionCategory.INFORMATION, ActionCategory.MEDIA) ->
             ActionRisk.READ_ONLY
         else -> ActionRisk.REVERSIBLE

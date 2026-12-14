@@ -481,7 +481,7 @@ class PlanModificationTest {
 
     @Test
     fun `AUTO in-place swap of a pending step to a blocked action needs approval`() {
-        assertTrue(needsApproval(AutoMode.AUTO, listOf(pendingStep.copy(action = "PAY_UPI"))))
+        assertTrue(needsApproval(AutoMode.AUTO, listOf(pendingStep.copy(action = "DELETE_FILE"))))
     }
 
     @Test

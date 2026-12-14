@@ -23,9 +23,7 @@ import kotlin.math.roundToInt
 
 /**
  * Standalone offline Kokoro-82M neural TTS engine running via ONNX Runtime Android.
- *
- * Used by Mobile Matrix as the primary offline/backup voice engine whenever
- * Google Gemini Live is unavailable, offline, or rate-limited.
+ * Sole voice synthesis engine for Matrix One.
  */
 class KokoroTtsEngine(private val context: Context) {
 
@@ -109,6 +107,9 @@ class KokoroTtsEngine(private val context: Context) {
             externalDict: Map<String, String>? = null
         ): String {
             val normalized = text
+                .replace("°C", " degrees Celsius")
+                .replace("°F", " degrees Fahrenheit")
+                .replace("%", " percent")
                 .replace("'", "")
                 .replace("’", "")
                 .replace(Regex("""[^a-zA-Z0-9\s.,!?;:\-]"""), " ")
@@ -426,9 +427,9 @@ class KokoroTtsEngine(private val context: Context) {
 
     /**
      * Synthesizes [text] offline via Kokoro-82M ONNX and plays it via AudioTrack.
-     * Returns true when playback ran through Kokoro, false so caller falls back to Android TTS.
+     * Long replies are split by sentence boundaries so nothing is clipped by the 510-token window.
      */
-    fun speakBlocking(text: String, voice: String = DEFAULT_VOICE, speed: Float = 1.08f): Boolean {
+    fun speakBlocking(text: String, voice: String = DEFAULT_VOICE, speed: Float = 1.06f): Boolean {
         stopped = false
         ensureBundledAssetsReady()
         val dict = ensureIpaDictionaryLoaded()
@@ -436,8 +437,62 @@ class KokoroTtsEngine(private val context: Context) {
         val ortEnv = env ?: return false
         val voiceData = loadVoiceMatrix(voice) ?: loadVoiceMatrix("af_heart") ?: return false
 
+        val chunks = splitIntoSpeechChunks(text)
+        if (chunks.isEmpty()) return false
+
+        val totalSynthStart = System.currentTimeMillis()
+        var spokeAny = false
+        for (chunk in chunks) {
+            if (stopped) break
+            val samples = synthesizeChunkSamples(chunk, dict, ortSession, ortEnv, voiceData, speed) ?: continue
+            if (stopped) break
+            spokeAny = true
+            playFloatAudio(samples)
+        }
+        if (spokeAny && !stopped) {
+            val totalMs = System.currentTimeMillis() - totalSynthStart
+            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(
+                "VoiceOut",
+                "Kokoro \"$text\" (total=${totalMs}ms, chunks=${chunks.size})"
+            )
+        }
+        return spokeAny
+    }
+
+    private fun splitIntoSpeechChunks(text: String): List<String> {
+        val clean = text.trim()
+        if (clean.isEmpty()) return emptyList()
+        if (clean.length <= 160) return listOf(clean)
+
+        val sentences = clean.split(Regex("""(?<=[.!?])\s+"""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (sentences.isEmpty()) return listOf(clean)
+
+        val merged = mutableListOf<String>()
+        val buf = StringBuilder()
+        for (s in sentences) {
+            if (buf.isNotEmpty() && buf.length + s.length + 1 > 180) {
+                merged.add(buf.toString().trim())
+                buf.clear()
+            }
+            if (buf.isNotEmpty()) buf.append(' ')
+            buf.append(s)
+        }
+        if (buf.isNotEmpty()) merged.add(buf.toString().trim())
+        return merged
+    }
+
+    private fun synthesizeChunkSamples(
+        text: String,
+        dict: Map<String, String>,
+        ortSession: OrtSession,
+        ortEnv: OrtEnvironment,
+        voiceData: FloatArray,
+        speed: Float
+    ): FloatArray? {
         val phonemes = textToPhonemes(text, dict)
-        if (phonemes.isEmpty()) return false
+        if (phonemes.isEmpty()) return null
         val tokens = encodePhonemes(phonemes)
         val styleIndex = (tokens.size - 2).coerceIn(0, 509)
         val styleSlice = FloatArray(256)
@@ -450,7 +505,6 @@ class KokoroTtsEngine(private val context: Context) {
         var tokensTensor: OnnxTensor? = null
         var styleTensor: OnnxTensor? = null
         var speedTensor: OnnxTensor? = null
-        val synthStart = System.currentTimeMillis()
         return try {
             tokensTensor = OnnxTensor.createTensor(
                 ortEnv,
@@ -472,26 +526,16 @@ class KokoroTtsEngine(private val context: Context) {
                 "style" to styleTensor,
                 "speed" to speedTensor
             )
-            val synthMs: Long
-            val audioArr: FloatArray
             ortSession.run(inputs).use { results ->
-                audioArr = when (val rawOut = results[0].value) {
+                when (val rawOut = results[0].value) {
                     is FloatArray -> rawOut
                     is Array<*> -> rawOut.firstOrNull() as? FloatArray
                     else -> null
-                } ?: return false
-                synthMs = System.currentTimeMillis() - synthStart
+                }
             }
-            if (stopped) return false
-            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(
-                "VoiceOut",
-                "Kokoro \"$text\" (synth=${synthMs}ms)"
-            )
-            playFloatAudio(audioArr)
-            true
         } catch (e: Exception) {
             Log.e(TAG, "Kokoro ONNX synthesis failed", e)
-            false
+            null
         } finally {
             runCatching { tokensTensor?.close() }
             runCatching { styleTensor?.close() }
@@ -502,7 +546,7 @@ class KokoroTtsEngine(private val context: Context) {
     private fun playFloatAudio(samples: FloatArray) {
         if (samples.isEmpty() || stopped) return
         val leadSilence = 480   // 20ms lead-in avoids cold-start clip
-        val tailSilence = 3600  // 150ms tail ensures final syllable isn't clipped by track.stop()
+        val tailSilence = 4800  // 200ms tail ensures final syllable isn't clipped by track.stop()
         val totalSamples = leadSilence + samples.size + tailSilence
         val pcm = ByteArray(totalSamples * 2)
         val bb = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
@@ -533,7 +577,7 @@ class KokoroTtsEngine(private val context: Context) {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf.coerceAtLeast(pcm.size.coerceAtMost(96000)))
+            .setBufferSizeInBytes((minBuf * 2).coerceAtLeast(9600))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
@@ -542,14 +586,16 @@ class KokoroTtsEngine(private val context: Context) {
             track.play()
             var offset = 0
             while (offset < pcm.size && !stopped) {
-                val chunk = minOf(8192, pcm.size - offset)
+                val chunk = minOf(minBuf, pcm.size - offset)
                 val written = track.write(pcm, offset, chunk)
                 if (written <= 0) break
                 offset += written
             }
             if (!stopped) {
-                val deadline = System.currentTimeMillis() + 800L
-                while (!stopped && track.playbackHeadPosition < totalSamples - 400 && System.currentTimeMillis() < deadline) {
+                // Drain dynamically for the full audio duration so longer sentences never get cut off.
+                val audioDurationMs = (totalSamples.toLong() * 1000L) / SAMPLE_RATE
+                val deadline = System.currentTimeMillis() + audioDurationMs + 2000L
+                while (!stopped && track.playbackHeadPosition < totalSamples - 240 && System.currentTimeMillis() < deadline) {
                     Thread.sleep(25)
                 }
             }

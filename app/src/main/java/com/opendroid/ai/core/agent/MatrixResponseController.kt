@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Guarantees:
  * - At most one final spoken response is authorized per turn (preventing double acks,
- *   post-failure summaries + Gemini essays stacking on top of each other).
+ *   post-failure summaries + extra essays stacking on top of each other).
  * - Starting or cancelling a turn invalidates any earlier turn and stops stale speech.
  * - Deterministic execution outcomes are phrased in one consistent Matrix/Jarvis register.
  */
@@ -137,7 +137,8 @@ class MatrixResponseController(
                     "MAKE_CALL" -> if (contact.isNotEmpty()) "Calling $contact, Sir." else "Calling now, Sir."
                     "TAKE_SCREENSHOT" -> "Screenshot captured, Sir."
                     "LOCK_SCREEN" -> "Screen locked, Sir."
-                    "WEB_SEARCH", "GET_WEATHER", "GET_SYSTEM_INFO",
+                    "WEB_SEARCH", "GET_WEATHER", "GET_LOCATION", "GET_NEWS",
+                    "SUMMARIZE_URL", "FACT_CHECK", "GET_SYSTEM_INFO",
                     "LIST_CALENDAR_TODAY", "LIST_CALENDAR_WEEK",
                     "RECALL_MEMORY", "FORGET_MEMORY",
                     "GO_BACK", "GO_HOME", "SWITCH_APP", "GET_ACTIVE_APP",

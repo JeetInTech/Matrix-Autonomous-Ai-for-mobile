@@ -6,13 +6,11 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.opendroid.ai.data.db.dao.ChatSessionDao
 import com.opendroid.ai.data.db.dao.ConversationDao
-import com.opendroid.ai.data.db.dao.MacroDao
 import com.opendroid.ai.data.db.dao.MemoryDao
 import com.opendroid.ai.data.db.dao.PlanDao
 import com.opendroid.ai.data.db.dao.TaskHistoryDao
 import com.opendroid.ai.data.db.entities.ChatSessionEntity
 import com.opendroid.ai.data.db.entities.ConversationEntity
-import com.opendroid.ai.data.db.entities.MacroEntity
 import com.opendroid.ai.data.db.entities.MemoryEntity
 import com.opendroid.ai.data.db.entities.PlanEntity
 import com.opendroid.ai.data.db.entities.TaskHistoryEntity
@@ -25,25 +23,6 @@ import com.opendroid.ai.data.db.entities.NotificationEntity
 import com.opendroid.ai.data.db.entities.UnknownActionEntity
 import com.opendroid.ai.data.db.entities.ModelEntity
 import com.opendroid.ai.data.db.entities.CrashLogEntity
-import com.opendroid.ai.data.db.dao.HabitDao
-import com.opendroid.ai.data.db.entities.HabitEventEntity
-import com.opendroid.ai.data.db.entities.HabitRoutineEntity
-import com.opendroid.ai.data.db.entities.SocialAccountEntity
-import com.opendroid.ai.data.db.entities.SocialPostEntity
-import com.opendroid.ai.data.db.entities.SocialCommentEntity
-import com.opendroid.ai.data.db.entities.SocialInteractionEntity
-import com.opendroid.ai.data.db.entities.SocialAnalyticsSnapshotEntity
-import com.opendroid.ai.data.db.entities.SocialCampaignEntity
-import com.opendroid.ai.data.db.entities.SocialAutomationRuleEntity
-import com.opendroid.ai.data.db.entities.SocialAuditLogEntity
-import com.opendroid.ai.data.db.dao.SocialAccountDao
-import com.opendroid.ai.data.db.dao.SocialPostDao
-import com.opendroid.ai.data.db.dao.SocialCommentDao
-import com.opendroid.ai.data.db.dao.SocialInteractionDao
-import com.opendroid.ai.data.db.dao.SocialAnalyticsDao
-import com.opendroid.ai.data.db.dao.SocialCampaignDao
-import com.opendroid.ai.data.db.dao.SocialAutomationRuleDao
-import com.opendroid.ai.data.db.dao.SocialAuditLogDao
 import androidx.room.TypeConverters
 
 @Database(
@@ -53,23 +32,12 @@ import androidx.room.TypeConverters
         PlanEntity::class,
         MemoryEntity::class,
         TaskHistoryEntity::class,
-        MacroEntity::class,
         UnknownActionEntity::class,
         NotificationEntity::class,
         ModelEntity::class,
-        CrashLogEntity::class,
-        HabitEventEntity::class,
-        HabitRoutineEntity::class,
-        SocialAccountEntity::class,
-        SocialPostEntity::class,
-        SocialCommentEntity::class,
-        SocialInteractionEntity::class,
-        SocialAnalyticsSnapshotEntity::class,
-        SocialCampaignEntity::class,
-        SocialAutomationRuleEntity::class,
-        SocialAuditLogEntity::class
+        CrashLogEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -79,20 +47,10 @@ abstract class OpenDroidDatabase : RoomDatabase() {
     abstract fun planDao(): PlanDao
     abstract fun memoryDao(): MemoryDao
     abstract fun taskHistoryDao(): TaskHistoryDao
-    abstract fun macroDao(): MacroDao
     abstract fun unknownActionDao(): UnknownActionDao
     abstract fun notificationDao(): NotificationDao
     abstract fun modelDao(): ModelDao
     abstract fun crashLogDao(): CrashLogDao
-    abstract fun habitDao(): HabitDao
-    abstract fun socialAccountDao(): SocialAccountDao
-    abstract fun socialPostDao(): SocialPostDao
-    abstract fun socialCommentDao(): SocialCommentDao
-    abstract fun socialInteractionDao(): SocialInteractionDao
-    abstract fun socialAnalyticsDao(): SocialAnalyticsDao
-    abstract fun socialCampaignDao(): SocialCampaignDao
-    abstract fun socialAutomationRuleDao(): SocialAutomationRuleDao
-    abstract fun socialAuditLogDao(): SocialAuditLogDao
 
     companion object {
         // Id of the single session that pre-existing conversation rows are
@@ -492,6 +450,22 @@ abstract class OpenDroidDatabase : RoomDatabase() {
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_social_audit_logs_actor ON social_audit_logs(actor)")
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_social_audit_logs_platform ON social_audit_logs(platform)")
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_social_audit_logs_action ON social_audit_logs(action)")
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("DROP TABLE IF EXISTS macros")
+                database.execSQL("DROP TABLE IF EXISTS habit_events")
+                database.execSQL("DROP TABLE IF EXISTS habit_routines")
+                database.execSQL("DROP TABLE IF EXISTS social_accounts")
+                database.execSQL("DROP TABLE IF EXISTS social_posts")
+                database.execSQL("DROP TABLE IF EXISTS social_comments")
+                database.execSQL("DROP TABLE IF EXISTS social_interactions")
+                database.execSQL("DROP TABLE IF EXISTS social_analytics_snapshots")
+                database.execSQL("DROP TABLE IF EXISTS social_campaigns")
+                database.execSQL("DROP TABLE IF EXISTS social_automation_rules")
+                database.execSQL("DROP TABLE IF EXISTS social_audit_logs")
             }
         }
     }

@@ -135,12 +135,11 @@ class LLMProviderFactoryUnknownProviderTest {
         return LLMProviderFactory(
             claudeProvider = unused("Claude"),
             openAIProvider = unused("OpenAI"),
-            geminiProvider = Provider {
-                geminiRequests++
-                throw AssertionError("Gemini must not be used for an unknown provider")
-            },
             mistralProvider = unused("Mistral"),
-            groqProvider = unused("Groq"),
+            groqProvider = Provider {
+                geminiRequests++
+                throw AssertionError("Groq must not be used for an unknown provider")
+            },
             ollamaProvider = unused("Ollama"),
             openRouterProvider = unused("OpenRouter"),
             togetherAIProvider = unused("Together"),
@@ -179,7 +178,7 @@ class LLMProviderFactoryUnknownProviderTest {
                     .toFile()
             }
         ),
-        providerCredentialStore = FixedKeyCredentialStore(mapOf("Google Gemini" to "gemini-test-key")),
+        providerCredentialStore = FixedKeyCredentialStore(mapOf("Groq" to "groq-test-key")),
         runStartupMigration = false
     )
 

@@ -40,12 +40,12 @@ class ActionDispatcherSafetyTest {
 
     @Test
     fun `an invalid enum value asks the user to pick one of the options`() {
-        val (validation, _) = ActionSchema.validateParams("AUTO_REPLY_TOGGLE", mapOf("state" to "banana"))
+        val (validation, _) = ActionSchema.validateParams("TOGGLE_WIFI", mapOf("state" to "banana"))
         val prompt = ActionDispatcher.invalidParamPrompt(validation as ActionSchema.ValidationResult.InvalidParam)
 
         assertTrue(prompt is ActionResult.NeedsInput)
         prompt as ActionResult.NeedsInput
-        assertEquals(listOf("on", "off"), prompt.options)
+        assertEquals(listOf("on", "off", "toggle"), prompt.options)
         assertEquals("state", prompt.metadata["param"])
         assertTrue(prompt.question, "banana" in prompt.question)
     }

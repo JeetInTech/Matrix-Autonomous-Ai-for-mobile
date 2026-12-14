@@ -196,9 +196,6 @@ class MemoryManager @Inject constructor(
             // ConversationRepository.clearCurrentSession().
             conversationRepository.clearAllSessions()
         }
-        if (type == MemoryType.PROCEDURAL) {
-            memoryRepository.clearAllMacros()
-        }
     }
 
     suspend fun searchMemory(query: String): List<Memory> {

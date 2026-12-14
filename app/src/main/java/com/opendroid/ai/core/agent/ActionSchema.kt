@@ -36,9 +36,7 @@ enum class ParamType { STRING, INT, BOOLEAN, ENUM }
 enum class ActionCategory {
     SYSTEM, COMMUNICATION, PRODUCTIVITY,
     INFORMATION, TRANSPORT, MEDIA,
-    SHOPPING, FINANCE, SMART_HOME,
-    MACRO, ADVANCED, AGENT, NOTIFICATION,
-    SOCIAL
+    ADVANCED, AGENT, NOTIFICATION
 }
 
 object ActionSchema {
@@ -219,13 +217,6 @@ object ActionSchema {
             category = ActionCategory.SYSTEM
         ),
         ActionDefinition(
-            name = "RECORD_SCREEN",
-            description = "Records the screen for a duration",
-            params = listOf(ParamDefinition("duration", ParamType.STRING, false, "Duration in seconds", defaultValue = "30")),
-            examples = listOf("record screen", "screen record"),
-            category = ActionCategory.SYSTEM
-        ),
-        ActionDefinition(
             name = "INSTALL_APP",
             description = "Opens Play Store to install an app",
             params = listOf(ParamDefinition("appName", ParamType.STRING, true, "App name to install")),
@@ -385,20 +376,6 @@ object ActionSchema {
             category = ActionCategory.COMMUNICATION
         ),
         ActionDefinition(
-            name = "SEND_EMAIL",
-            description = "Opens a pre-filled email draft; the user must review and send it. Sending is not verified.",
-            params = listOf(
-                ParamDefinition("to", ParamType.STRING, true, "Recipient email or contact name"),
-                ParamDefinition("subject", ParamType.STRING, true, "Email subject"),
-                ParamDefinition("body", ParamType.STRING, true, "Email body"),
-                ParamDefinition("cc", ParamType.STRING, false, "CC recipients"),
-                ParamDefinition("attachments", ParamType.STRING, false, "Attachment paths")
-            ),
-            examples = listOf("send email to boss", "email John"),
-            category = ActionCategory.COMMUNICATION,
-            isSimple = false
-        ),
-        ActionDefinition(
             name = "MAKE_VIDEO_CALL",
             description = "Makes a video call via WhatsApp, Meet, or Zoom",
             params = listOf(
@@ -416,17 +393,6 @@ object ActionSchema {
                 ParamDefinition("count", ParamType.STRING, false, "Number of messages", defaultValue = "5")
             ),
             examples = listOf("read my messages", "show recent texts"),
-            category = ActionCategory.COMMUNICATION
-        ),
-        ActionDefinition(
-            name = "READ_EMAILS",
-            description = "Reads recent emails",
-            params = listOf(
-                ParamDefinition("folder", ParamType.STRING, false, "Email folder", defaultValue = "inbox"),
-                ParamDefinition("count", ParamType.STRING, false, "Number of emails", defaultValue = "5"),
-                ParamDefinition("filter", ParamType.STRING, false, "Filter criteria")
-            ),
-            examples = listOf("read my emails", "check inbox"),
             category = ActionCategory.COMMUNICATION
         ),
 
@@ -556,7 +522,7 @@ object ActionSchema {
         ),
         ActionDefinition(
             name = "RECALL_MEMORY",
-            description = "Searches saved notes, screen memories, and facts previously stored by OpenDroid.",
+            description = "Searches saved notes, screen memories, and facts previously stored by Matrix.",
             params = listOf(
                 ParamDefinition("query", ParamType.STRING, true, "Search query or topic to recall")
             ),
@@ -635,6 +601,14 @@ object ActionSchema {
             ),
             examples = listOf("weather today", "weather in Mumbai", "forecast"),
             category = ActionCategory.INFORMATION
+        ),
+        ActionDefinition(
+            name = "GET_LOCATION",
+            description = "Gets the user's current city, locality, and region",
+            params = emptyList(),
+            examples = listOf("what's my current location", "where am i", "current location"),
+            category = ActionCategory.INFORMATION,
+            isSimple = true
         ),
         ActionDefinition(
             name = "GET_NEWS",
@@ -718,30 +692,8 @@ object ActionSchema {
 
         // ── TRANSPORT ───────────────────────────────────
 
-        ActionDefinition(
-            name = "BOOK_UBER",
-            description = "Books an Uber cab",
-            params = listOf(
-                ParamDefinition("destination", ParamType.STRING, true, "Drop location"),
-                ParamDefinition("pickup", ParamType.STRING, false, "Pickup location", defaultValue = "current location"),
-                ParamDefinition("rideType", ParamType.STRING, false, "Ride type")
-            ),
-            examples = listOf("book uber to airport", "get cab to office"),
-            category = ActionCategory.TRANSPORT,
-            neverAutoApprove = true
-        ),
-        ActionDefinition(
-            name = "BOOK_OLA",
-            description = "Books an Ola cab",
-            params = listOf(
-                ParamDefinition("destination", ParamType.STRING, true, "Drop location"),
-                ParamDefinition("pickup", ParamType.STRING, false, "Pickup location", defaultValue = "current location"),
-                ParamDefinition("rideType", ParamType.STRING, false, "Ride type")
-            ),
-            examples = listOf("book ola to station", "ola cab to mall"),
-            category = ActionCategory.TRANSPORT,
-            neverAutoApprove = true
-        ),
+        // ── NAVIGATION / TRANSPORT ──────────────────────
+
         ActionDefinition(
             name = "GET_DIRECTIONS",
             description = "Gets directions to a destination",
@@ -848,228 +800,6 @@ object ActionSchema {
             params = emptyList(),
             examples = listOf("background photo"),
             category = ActionCategory.MEDIA
-        ),
-
-        // ── SHOPPING ────────────────────────────────────
-
-        ActionDefinition(
-            name = "ORDER_FOOD",
-            description = "Orders food from Zomato or Swiggy",
-            params = listOf(
-                ParamDefinition("items", ParamType.STRING, true, "Food items to order"),
-                ParamDefinition("app", ParamType.ENUM, false, "Food delivery app", listOf("zomato", "swiggy"), "zomato"),
-                ParamDefinition("address", ParamType.STRING, false, "Delivery address")
-            ),
-            examples = listOf("order pizza", "order food from zomato"),
-            category = ActionCategory.SHOPPING,
-            isSimple = false,
-            neverAutoApprove = true
-        ),
-        ActionDefinition(
-            name = "ORDER_GROCERY",
-            description = "Orders groceries from Blinkit, Zepto, or BigBasket",
-            params = listOf(
-                ParamDefinition("items", ParamType.STRING, true, "Grocery items"),
-                ParamDefinition("app", ParamType.ENUM, false, "Grocery app", listOf("blinkit", "zepto", "bigbasket"), "blinkit")
-            ),
-            examples = listOf("order milk from blinkit", "buy groceries"),
-            category = ActionCategory.SHOPPING,
-            isSimple = false,
-            neverAutoApprove = true
-        ),
-        ActionDefinition(
-            name = "SEARCH_AMAZON",
-            description = "Searches for products on Amazon",
-            params = listOf(ParamDefinition("query", ParamType.STRING, true, "Product search query")),
-            examples = listOf("search headphones on amazon"),
-            category = ActionCategory.SHOPPING
-        ),
-        ActionDefinition(
-            name = "SEARCH_FLIPKART",
-            description = "Searches for products on Flipkart",
-            params = listOf(ParamDefinition("query", ParamType.STRING, true, "Product search query")),
-            examples = listOf("search phones on flipkart"),
-            category = ActionCategory.SHOPPING
-        ),
-        ActionDefinition(
-            name = "ADD_TO_CART",
-            description = "Adds a product to shopping cart",
-            params = listOf(
-                ParamDefinition("product", ParamType.STRING, true, "Product name"),
-                ParamDefinition("app", ParamType.STRING, false, "Shopping app")
-            ),
-            examples = listOf("add to cart"),
-            category = ActionCategory.SHOPPING
-        ),
-
-        // ── SMART_HOME ──────────────────────────────────
-
-        ActionDefinition(
-            name = "SMART_HOME",
-            description = "Controls a smart home device",
-            params = listOf(
-                ParamDefinition("device", ParamType.STRING, true, "Device name"),
-                ParamDefinition("action", ParamType.STRING, true, "Action to perform"),
-                ParamDefinition("value", ParamType.STRING, false, "Value parameter")
-            ),
-            examples = listOf("turn on living room fan", "smart home"),
-            category = ActionCategory.SMART_HOME
-        ),
-        ActionDefinition(
-            name = "TOGGLE_LIGHT",
-            description = "Toggles a smart light on or off",
-            params = listOf(
-                ParamDefinition("room", ParamType.STRING, true, "Room name"),
-                ParamDefinition("on", ParamType.STRING, false, "on or off", defaultValue = "true"),
-                ParamDefinition("brightness", ParamType.STRING, false, "Brightness level"),
-                ParamDefinition("color", ParamType.STRING, false, "Light color")
-            ),
-            examples = listOf("turn on bedroom light", "dim living room"),
-            category = ActionCategory.SMART_HOME
-        ),
-        ActionDefinition(
-            name = "SET_THERMOSTAT",
-            description = "Sets thermostat temperature",
-            params = listOf(ParamDefinition("temperature", ParamType.STRING, true, "Temperature to set")),
-            examples = listOf("set thermostat to 22", "AC to 24 degrees"),
-            category = ActionCategory.SMART_HOME
-        ),
-        ActionDefinition(
-            name = "LOCK_DOOR",
-            description = "Locks a smart door lock",
-            params = listOf(ParamDefinition("location", ParamType.STRING, false, "Door location", defaultValue = "front door")),
-            examples = listOf("lock the front door", "lock door"),
-            category = ActionCategory.SMART_HOME,
-            neverAutoApprove = true
-        ),
-
-        // ── FINANCE ─────────────────────────────────────
-
-        ActionDefinition(
-            name = "PAY_UPI",
-            description = "Opens a UPI payment in GPay/PhonePe/Paytm for the user to confirm with their UPI PIN",
-            params = listOf(
-                ParamDefinition(
-                    "to",
-                    ParamType.STRING,
-                    true,
-                    "Recipient UPI ID as name@bank, exactly as the user gave it. Never guess one from a person's name"
-                ),
-                ParamDefinition("amount", ParamType.STRING, true, "Amount to pay, as a number like 500 or 500.50"),
-                ParamDefinition("note", ParamType.STRING, false, "Payment note", defaultValue = ""),
-                ParamDefinition("app", ParamType.ENUM, false, "Payment app", listOf("gpay", "phonepe", "paytm"), "gpay")
-            ),
-            examples = listOf("pay 500 to alice@okaxis", "send 200 rupees to dad@ybl"),
-            category = ActionCategory.FINANCE,
-            isSimple = false,
-            neverAutoApprove = true
-        ),
-        ActionDefinition(
-            name = "CHECK_BALANCE",
-            description = "Checks account balance",
-            params = listOf(
-                ParamDefinition("app", ParamType.ENUM, false, "Payment app", listOf("gpay", "phonepe", "paytm"), "gpay")
-            ),
-            examples = listOf("check my balance", "bank balance"),
-            category = ActionCategory.FINANCE
-        ),
-        ActionDefinition(
-            name = "SPLIT_BILL",
-            description = "Splits a bill among people",
-            params = listOf(
-                ParamDefinition("totalAmount", ParamType.STRING, true, "Total bill amount"),
-                ParamDefinition("people", ParamType.STRING, true, "Number of people or names"),
-                ParamDefinition("description", ParamType.STRING, false, "Bill description")
-            ),
-            examples = listOf("split bill 1000 among 4", "split dinner bill"),
-            category = ActionCategory.FINANCE
-        ),
-
-        // ── MACRO ───────────────────────────────────────
-
-        ActionDefinition(
-            name = "RUN_MACRO",
-            description = "Runs a saved macro (sequence of actions)",
-            params = listOf(ParamDefinition("macroName", ParamType.STRING, true, "Macro name")),
-            examples = listOf("run morning routine", "execute macro"),
-            category = ActionCategory.MACRO
-        ),
-        ActionDefinition(
-            name = "CREATE_MACRO",
-            description = "Creates a new macro",
-            params = listOf(
-                ParamDefinition("name", ParamType.STRING, true, "Macro name"),
-                ParamDefinition("steps", ParamType.STRING, true, "JSON steps definition")
-            ),
-            examples = listOf("create morning routine macro"),
-            category = ActionCategory.MACRO,
-            isSimple = false
-        ),
-        ActionDefinition(
-            name = "SCHEDULE_MACRO",
-            description = "Schedules a macro to run at specific times",
-            params = listOf(
-                ParamDefinition("macroName", ParamType.STRING, true, "Macro name"),
-                ParamDefinition("cronExpression", ParamType.STRING, true, "Cron schedule expression")
-            ),
-            examples = listOf("schedule morning routine at 7am daily"),
-            category = ActionCategory.MACRO,
-            isSimple = false
-        ),
-        ActionDefinition(
-            name = "DELETE_MACRO",
-            description = "Deletes a saved macro",
-            params = listOf(ParamDefinition("macroName", ParamType.STRING, true, "Macro name")),
-            examples = listOf("delete morning routine macro", "remove my macro"),
-            category = ActionCategory.MACRO,
-            isSimple = false,
-            neverAutoApprove = true
-        ),
-        ActionDefinition(
-            name = "LIST_MACROS",
-            description = "Lists saved macros",
-            params = emptyList(),
-            examples = listOf("what macros do I have", "list my macros"),
-            category = ActionCategory.MACRO
-        ),
-        ActionDefinition(
-            name = "RUN_ROUTINE",
-            description = "Runs an automated habit routine (e.g. morning routine, evening wrap-up)",
-            params = listOf(
-                ParamDefinition("routineName", ParamType.STRING, false, "Name of the routine (e.g. Morning Routine)"),
-                ParamDefinition("routineId", ParamType.STRING, false, "ID of the routine")
-            ),
-            examples = listOf("run morning routine", "start morning briefing", "execute daily routine", "run evening wrap up"),
-            category = ActionCategory.MACRO
-        ),
-        ActionDefinition(
-            name = "GET_MORNING_BRIEFING",
-            description = "Provides a morning briefing summarizing meetings, calendar, notifications, and tasks",
-            params = listOf(
-                ParamDefinition("section", ParamType.STRING, false, "Section to summarize (full, schedule, notifications)", defaultValue = "full"),
-                ParamDefinition("speak", ParamType.BOOLEAN, false, "Whether to read briefing aloud", defaultValue = true)
-            ),
-            examples = listOf("give me my morning briefing", "morning briefing", "summarize today's meetings and notifications", "what's my schedule today"),
-            category = ActionCategory.PRODUCTIVITY
-        ),
-        ActionDefinition(
-            name = "DETECT_ROUTINES",
-            description = "Scans habit and app usage patterns to detect recurring routines",
-            params = listOf(
-                ParamDefinition("lookbackDays", ParamType.INT, false, "Days of history to analyze", defaultValue = 14)
-            ),
-            examples = listOf("detect my routines", "check my habits", "find recurring patterns", "any new routines"),
-            category = ActionCategory.MACRO
-        ),
-        ActionDefinition(
-            name = "APPROVE_ROUTINE",
-            description = "Approves a detected habit routine and converts it into active automation",
-            params = listOf(
-                ParamDefinition("routineName", ParamType.STRING, false, "Name of the routine to approve"),
-                ParamDefinition("routineId", ParamType.STRING, false, "ID of the routine")
-            ),
-            examples = listOf("approve morning routine", "automate this routine", "yes automate it"),
-            category = ActionCategory.MACRO
         ),
 
         // ── ADVANCED (Files & Accessibility) ────────────
@@ -1276,16 +1006,6 @@ object ActionSchema {
             category = ActionCategory.NOTIFICATION
         ),
         ActionDefinition(
-            name = "AUTO_REPLY_TOGGLE",
-            description = "Enables or disables auto-reply for messages",
-            params = listOf(
-                ParamDefinition("state", ParamType.ENUM, false, "Turn on or off", listOf("on", "off"), defaultValue = "on"),
-                ParamDefinition("app", ParamType.STRING, false, "Specific app (whatsapp, telegram, discord, sms, email), or all for the global switch. Leave out for the global switch")
-            ),
-            examples = listOf("turn on auto reply", "disable auto reply for whatsapp", "stop auto replying on telegram", "turn off auto reply for everything"),
-            category = ActionCategory.NOTIFICATION
-        ),
-        ActionDefinition(
             name = "DISMISS_NOTIFICATION",
             description = "Removes saved notification history for an app, by ID, or for all apps",
             params = listOf(
@@ -1297,93 +1017,8 @@ object ActionSchema {
             neverAutoApprove = true
         ),
 
-        // ── SOCIAL MEDIA MANAGEMENT ─────────────────────────
+        // ── CALL CONTROL & SYSTEM ───────────────────────────
 
-        ActionDefinition(
-            name = "SOCIAL_SHOW_PERFORMANCE",
-            description = "Shows overall social media performance, reach, and follower metrics across connected accounts",
-            params = listOf(
-                ParamDefinition("days", ParamType.INT, false, "Time range in days (default: 7)", defaultValue = 7)
-            ),
-            examples = listOf(
-                "show my social media performance", "how are my social accounts doing",
-                "how many new followers did i gain this week", "which platform is performing best"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_CREATE_POST",
-            description = "Creates and drafts a platform-adapted social media post",
-            params = listOf(
-                ParamDefinition("topic", ParamType.STRING, true, "Topic or announcement to write about"),
-                ParamDefinition("platform", ParamType.STRING, false, "Target platform (X, Instagram, LinkedIn, Telegram, Discord, Facebook, YouTube)", defaultValue = "X"),
-                ParamDefinition("tone", ParamType.ENUM, false, "Tone of the post", listOf("professional", "casual", "excited", "technical", "minimal"), defaultValue = "professional")
-            ),
-            examples = listOf(
-                "create a post announcing OpenDroid v1.1", "write an announcement for OpenDroid",
-                "draft an instagram post about the new release", "post on x about our update"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_SCHEDULE_POST",
-            description = "Schedules a drafted post for future publication",
-            params = listOf(
-                ParamDefinition("postId", ParamType.STRING, true, "ID of the post to schedule"),
-                ParamDefinition("hours", ParamType.INT, false, "Hours from now to schedule (default: 24)", defaultValue = 24)
-            ),
-            examples = listOf("schedule this for tomorrow", "schedule post 12 for 5 hours from now"),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_CHECK_INBOX",
-            description = "Checks unified social inbox for unread interactions, mentions, and urgent messages",
-            params = emptyList(),
-            examples = listOf(
-                "check my social inbox", "what happened on my social accounts today",
-                "show my social mentions", "any new interactions"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_DRAFT_REPLIES",
-            description = "Drafts context-aware grounded AI replies for unanswered social comments",
-            params = emptyList(),
-            examples = listOf(
-                "draft replies to all unanswered questions", "reply to recent comments",
-                "find comments asking about the release and draft replies"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_SHOW_TOP_CONTENT",
-            description = "Identifies and displays top-performing social posts based on engagement and reach",
-            params = emptyList(),
-            examples = listOf("show me my best-performing post this month", "what was my top content", "top posts"),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_CREATE_REPORT",
-            description = "Generates an executive weekly social media report with AI insights and recommendations",
-            params = emptyList(),
-            examples = listOf("create a weekly social report", "generate social report", "export social performance"),
-            category = ActionCategory.SOCIAL
-        ),
-        ActionDefinition(
-            name = "SOCIAL_CREATE_CAMPAIGN",
-            description = "Generates an end-to-end multi-platform marketing campaign strategy with scheduled post drafts",
-            params = listOf(
-                ParamDefinition("name", ParamType.STRING, false, "Campaign name", defaultValue = "OpenDroid Launch"),
-                ParamDefinition("objective", ParamType.STRING, false, "Core campaign objective", defaultValue = "Drive adoption and awareness"),
-                ParamDefinition("days", ParamType.INT, false, "Duration in days", defaultValue = 7)
-            ),
-            examples = listOf(
-                "create a campaign for the next OpenDroid release",
-                "create a one-week campaign for OpenDroid v1.1",
-                "plan a social media campaign"
-            ),
-            category = ActionCategory.SOCIAL
-        ),
         ActionDefinition(
             name = "ANSWER_INCOMING_CALL",
             description = "Answers an incoming ringing phone call by voice",
@@ -1520,14 +1155,7 @@ object ActionSchema {
         ALL_ACTIONS.firstOrNull { it.name == actionName }?.neverAutoApprove ?: false
 
     /** Excluded capabilities removed from Matrix planning/execution. */
-    val DISABLED_MATRIX_ACTIONS: Set<String> = setOf(
-        "SMART_HOME", "TOGGLE_LIGHT", "SET_THERMOSTAT", "LOCK_DOOR",
-        "PAY_UPI", "CHECK_BALANCE", "SPLIT_BILL",
-        "ORDER_FOOD", "ORDER_GROCERY", "SEARCH_AMAZON", "SEARCH_FLIPKART", "ADD_TO_CART",
-        "SEND_EMAIL", "READ_EMAILS",
-        "OPEN_BATTERY_SAVER_SETTINGS", "OPEN_LOCATION_SETTINGS",
-        "OPEN_AIRPLANE_SETTINGS", "OPEN_DARK_MODE_SETTINGS"
-    )
+    val DISABLED_MATRIX_ACTIONS: Set<String> = emptySet()
 
     /**
      * Build strict schema text for LLM prompt.

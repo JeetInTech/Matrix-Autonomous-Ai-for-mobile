@@ -66,8 +66,6 @@ import com.opendroid.ai.core.agent.PlanApprovalSummary
 import com.opendroid.ai.core.agent.guidance
 import com.opendroid.ai.core.agent.primaryAction
 import com.opendroid.ai.core.agent.title
-import com.opendroid.ai.core.voice.GeminiLiveVoiceClient
-import com.opendroid.ai.core.voice.SpeechRecognitionEngine
 import com.opendroid.ai.data.models.AutoMode
 import com.opendroid.ai.data.models.ChatMessage
 import com.opendroid.ai.data.models.effectiveGrantedActions
@@ -105,8 +103,6 @@ fun ChatScreen(
     val runningSessionId by viewModel.runningSessionId.collectAsState()
     val sessions by viewModel.sessions.collectAsState()
     val llmConfig by viewModel.llmConfig.collectAsState()
-    val liveVoiceState by viewModel.liveVoiceState.collectAsState()
-    val liveVoiceTranscript by viewModel.liveVoiceTranscript.collectAsState()
     val serviceMuted by viewModel.isVoiceMuted.collectAsState()
     val backupVoiceActive by viewModel.isVoiceBackupActive.collectAsState()
     val micLevel by viewModel.micLevel.collectAsState()
@@ -184,19 +180,11 @@ fun ChatScreen(
         }
     }
 
-    val speechRecognizer = remember { SpeechRecognitionEngine(context) }
-    
     val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
             viewModel.startLiveVoiceIfIdle(context)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            speechRecognizer.destroy()
         }
     }
 
@@ -277,12 +265,13 @@ fun ChatScreen(
             LaunchedEffect(serviceMuted) {
                 isMutedDeafened = serviceMuted
             }
-            val liveActive = liveVoiceState in setOf(
-                GeminiLiveVoiceClient.LiveState.CONNECTING,
-                GeminiLiveVoiceClient.LiveState.LISTENING,
-                GeminiLiveVoiceClient.LiveState.SPEAKING,
-                GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION
-            ) || backupVoiceActive || visibleAgentState is AgentState.Listening || visibleAgentState is AgentState.Speaking
+            val liveActive = !isMutedDeafened && (
+                backupVoiceActive ||
+                    visibleAgentState is AgentState.Listening ||
+                    visibleAgentState is AgentState.Speaking ||
+                    visibleAgentState is AgentState.Thinking ||
+                    visibleAgentState is AgentState.ExecutingPlan
+                )
 
             // App opens -> voice opens automatically
             LaunchedEffect(Unit) {
@@ -318,10 +307,9 @@ fun ChatScreen(
                     .fillMaxSize()
                     .padding(bottom = 80.dp)
             ) {
-                val isReplying = liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING ||
-                    visibleAgentState is AgentState.Speaking
+                val isReplying = visibleAgentState is AgentState.Speaking
                 val isThinking = visibleAgentState is AgentState.Thinking ||
-                    liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION
+                    visibleAgentState is AgentState.ExecutingPlan
                 val isTalking = !isMutedDeafened && (micLevel > 0.04f || isReplying || isThinking)
 
                 val smoothLevel by animateFloatAsState(
@@ -988,7 +976,7 @@ fun ProposedPlanPrompt(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Review the steps in the PLAN tab or approve below to execute.",
+                text = "Approve below to execute.",
                 fontSize = 12.sp,
                 color = TextSecondary
             )

@@ -516,13 +516,6 @@ class ActionAutoMapper @Inject constructor() {
         SemanticRule(listOf("DIRECTION"), emptyList(), "GET_DIRECTIONS"),
         SemanticRule(listOf("NAVIGATE"), listOf("URL", "WEB", "BROWSER", "DIAL", "PHONE", "CALL"), "GET_DIRECTIONS"),
 
-        // Routines & Briefings
-        SemanticRule(listOf("BRIEFING"), emptyList(), "GET_MORNING_BRIEFING"),
-        SemanticRule(listOf("MORNING", "SUMMARY"), emptyList(), "GET_MORNING_BRIEFING"),
-        SemanticRule(listOf("DETECT", "ROUTINE"), emptyList(), "DETECT_ROUTINES"),
-        SemanticRule(listOf("APPROVE", "ROUTINE"), emptyList(), "APPROVE_ROUTINE"),
-        SemanticRule(listOf("ROUTINE"), emptyList(), "RUN_ROUTINE"),
-
         // Flashlight
         SemanticRule(listOf("FLASHLIGHT"), emptyList(), "TOGGLE_FLASHLIGHT"),
         SemanticRule(listOf("TORCH"), emptyList(), "TOGGLE_FLASHLIGHT"),

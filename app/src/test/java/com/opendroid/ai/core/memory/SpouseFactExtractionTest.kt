@@ -35,7 +35,7 @@ class SpouseFactExtractionTest {
             .allowMainThreadQueries()
             .build()
         extractor = MemoryExtractor(
-            MemoryRepository(database.memoryDao(), database.taskHistoryDao(), database.macroDao())
+            MemoryRepository(database.memoryDao(), database.taskHistoryDao())
         )
     }
 

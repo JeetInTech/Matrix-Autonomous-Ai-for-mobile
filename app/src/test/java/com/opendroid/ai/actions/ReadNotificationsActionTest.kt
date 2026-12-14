@@ -36,7 +36,7 @@ class ReadNotificationsActionTest {
         database = Room.inMemoryDatabaseBuilder(context, OpenDroidDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        val memoryRepository = MemoryRepository(database.memoryDao(), database.taskHistoryDao(), database.macroDao())
+        val memoryRepository = MemoryRepository(database.memoryDao(), database.taskHistoryDao())
         val intelligence = NotificationIntelligence(database.notificationDao(), memoryRepository)
         memoryRepository.saveMemory(
             Memory(key = "notif_pattern_top_contacts", value = profile, type = MemoryType.SEMANTIC)

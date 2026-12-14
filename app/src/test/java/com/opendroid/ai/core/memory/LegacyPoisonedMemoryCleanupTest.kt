@@ -32,7 +32,7 @@ class LegacyPoisonedMemoryCleanupTest {
         database = Room.inMemoryDatabaseBuilder(context, OpenDroidDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repository = MemoryRepository(database.memoryDao(), database.taskHistoryDao(), database.macroDao())
+        repository = MemoryRepository(database.memoryDao(), database.taskHistoryDao())
         cleanup = LegacyPoisonedMemoryCleanup(
             repository,
             context.getSharedPreferences("legacy_cleanup_test", Context.MODE_PRIVATE).also {

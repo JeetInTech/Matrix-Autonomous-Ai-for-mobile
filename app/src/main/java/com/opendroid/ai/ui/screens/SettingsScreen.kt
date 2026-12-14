@@ -23,17 +23,7 @@ import com.opendroid.ai.ui.viewmodel.SettingsViewModel
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onNavigateToBenchmark: () -> Unit,
-    onNavigateToPrivacyPolicy: () -> Unit = {},
-    onNavigateToTermsOfUse: () -> Unit = {},
-    onNavigateToHelpCenter: () -> Unit = {},
-    onNavigateToLicense: () -> Unit = {},
-    onNavigateToAbout: () -> Unit = {},
-    onNavigateToAutoReply: () -> Unit = {},
-    onNavigateToNotificationHistory: () -> Unit = {},
     onNavigateToPermissions: () -> Unit = {},
-    onNavigateToCrashLog: () -> Unit = {},
-    onNavigateToRoutines: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val config by viewModel.llmConfig.collectAsState()
