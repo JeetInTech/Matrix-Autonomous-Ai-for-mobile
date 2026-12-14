@@ -11,12 +11,29 @@ android {
     namespace = 'com.opendroid.ai'
     compileSdk 36
 
+    def localProps = new Properties()
+    def localPropsFile = rootProject.file('local.properties')
+    if (localPropsFile.exists()) {
+        localPropsFile.withInputStream { localProps.load(it) }
+    }
+    def secretProp = { String key ->
+        def v = (localProps.getProperty(key) ?: System.getenv(key) ?: "").trim()
+        return "\"${v.replace('\\', '\\\\').replace('"', '\\"')}\""
+    }
+
     defaultConfig {
         applicationId "com.matrix.aiagent"
         minSdk 26
         targetSdk 36
         versionCode 1
         versionName "1.0.0"
+
+        buildConfigField "String", "MATRIX_GEMINI_KEY", secretProp("MATRIX_GEMINI_KEY")
+        buildConfigField "String", "MATRIX_GROQ_KEY", secretProp("MATRIX_GROQ_KEY")
+        buildConfigField "String", "MATRIX_OPENROUTER_KEY", secretProp("MATRIX_OPENROUTER_KEY")
+        buildConfigField "String", "MATRIX_MISTRAL_KEY", secretProp("MATRIX_MISTRAL_KEY")
+        buildConfigField "String", "MATRIX_VOICEPRINT_EMBEDDING", secretProp("MATRIX_VOICEPRINT_EMBEDDING")
+        buildConfigField "String", "MATRIX_LOG_PC_HOST", secretProp("MATRIX_LOG_PC_HOST")
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -130,6 +147,9 @@ android {
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
         }
+    }
+    androidResources {
+        noCompress += ['onnx', 'bin', 'tflite', 'task', 'litertlm']
     }
     lint {
         // Three-tier lint gate. See app/build.gradle (this block) for the

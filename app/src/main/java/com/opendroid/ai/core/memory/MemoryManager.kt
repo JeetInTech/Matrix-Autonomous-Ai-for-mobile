@@ -203,8 +203,13 @@ class MemoryManager @Inject constructor(
 
     suspend fun searchMemory(query: String): List<Memory> {
         val all = memoryRepository.allMemories.first()
+        val tokens = query.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 3 }
         return all.filter {
-            it.key.contains(query, ignoreCase = true) || it.value.contains(query, ignoreCase = true)
+            val hay = "${it.key} ${it.value}".lowercase()
+            hay.contains(query.lowercase()) || (tokens.isNotEmpty() && tokens.any { tok -> hay.contains(tok) })
         }
     }
 

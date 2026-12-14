@@ -82,15 +82,23 @@ class SettingsRepository internal constructor(
         }
     }
 
+    private fun builtInDefaultKeys(): Map<String, String> = buildMap {
+        com.opendroid.ai.BuildConfig.MATRIX_GEMINI_KEY.takeIf { it.isNotBlank() }?.let { put("Google Gemini", it) }
+        com.opendroid.ai.BuildConfig.MATRIX_GROQ_KEY.takeIf { it.isNotBlank() }?.let { put("Groq", it) }
+        com.opendroid.ai.BuildConfig.MATRIX_OPENROUTER_KEY.takeIf { it.isNotBlank() }?.let { put("OpenRouter", it) }
+        com.opendroid.ai.BuildConfig.MATRIX_MISTRAL_KEY.takeIf { it.isNotBlank() }?.let { put("Mistral AI", it) }
+    }
+
     /**
-     * Reads only authenticated direct-store values. Persisted JSON credentials are migration
-     * input, never a runtime credential fallback.
+     * Reads authenticated direct-store values layered on top of optional build-time keys
+     * from local.properties. Persisted JSON credentials are migration input only.
      */
     private fun mergeSecretsForRead(persisted: LLMConfig): LLMConfig {
+        val defaults = builtInDefaultKeys()
         val snapshot = (readCredentialSnapshot() as? CredentialSnapshotResult.Success)?.snapshot
-            ?: return persisted.copy(apiKeys = emptyMap(), elevenLabsApiKey = "")
+            ?: return persisted.copy(apiKeys = defaults, elevenLabsApiKey = "")
         return persisted.copy(
-            apiKeys = snapshot.providerApiKeys,
+            apiKeys = defaults + snapshot.providerApiKeys,
             elevenLabsApiKey = snapshot.elevenLabsApiKey.orEmpty()
         )
     }

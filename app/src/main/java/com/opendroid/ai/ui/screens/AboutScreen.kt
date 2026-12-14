@@ -91,40 +91,28 @@ fun AboutScreen(
                                 .size(80.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    Brush.linearGradient(
-                                        listOf(TextPrimary.copy(alpha = 0.1f), AccentCyan.copy(alpha = 0.15f))
+                                    Brush.radialGradient(
+                                        colors = listOf(TextPrimary, TextSecondary.copy(alpha = 0.5f), DarkBackground)
                                     )
                                 )
-                                .border(1.5.dp, TextPrimary.copy(alpha = 0.3f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            // bot.png is a 512x341 canvas whose glyph only covers the
-                            // middle ~160x172, so it draws tiny at the badge's own size.
-                            // requiredSize scales past the 80.dp parent constraint; the
-                            // transparent padding overflows into the Box's circle clip.
-                            Image(
-                                painter = painterResource(id = R.drawable.bot),
-                                contentDescription = "Mobile Matrix app icon",
-                                modifier = Modifier.requiredSize(150.dp)
-                            )
-                        }
+                        )
 
                         Spacer(modifier = Modifier.height(16.dp))
 
                         Text(
-                            text = "Mobile Matrix",
+                            text = "Matrix",
                             fontSize = 28.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = AccentNeonGreen,
+                            color = TextPrimary,
                             letterSpacing = 1.sp
                         )
 
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
-                            text = "Matrix / Mat • Standalone Mobile AI",
+                            text = "Standalone Autonomous Mobile AI",
                             fontSize = 14.sp,
-                            color = AccentCyan,
+                            color = TextSecondary,
                             fontWeight = FontWeight.Medium
                         )
 
@@ -150,7 +138,7 @@ fun AboutScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "WHAT IS MOBILE MATRIX?",
+                            text = "WHAT IS MATRIX?",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
@@ -158,7 +146,7 @@ fun AboutScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Mobile Matrix (Matrix / Mat) is a standalone autonomous AI assistant built directly for Android. " +
+                            text = "Matrix (Mat) is a standalone autonomous AI assistant built directly for Android. " +
                                     "Say \"Hey Matrix\" or \"Mat\" to open apps, call contacts, search the web, control settings, and automate tasks.\n\n" +
                                     "Voice runs Gemini Live API first with Kokoro ONNX offline TTS as backup, while standalone LiteRT-LM on-device models and cloud fallbacks keep Matrix available 24/7.",
                             fontSize = 13.sp,
@@ -298,7 +286,7 @@ fun AboutScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Mobile Matrix adapts open-source Android agent foundations with Gemini Live, Kokoro ONNX offline voice, and LiteRT-LM on-device AI.",
+                            text = "Matrix runs Gemini Live, Kokoro ONNX offline voice, and LiteRT-LM on-device AI.",
                             fontSize = 13.sp,
                             color = TextPrimary,
                             textAlign = TextAlign.Center,

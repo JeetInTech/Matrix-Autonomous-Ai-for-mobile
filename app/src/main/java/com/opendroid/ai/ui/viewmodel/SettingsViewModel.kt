@@ -960,11 +960,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun refreshKokoroStatus() {
-        _kokoroReady.value = kokoroEngine.isReady()
+        viewModelScope.launch(Dispatchers.IO) {
+            _kokoroReady.value = kokoroEngine.ensureBundledAssetsReady()
+        }
     }
 
     fun downloadKokoroVoicePack() {
         viewModelScope.launch(Dispatchers.IO) {
+            if (kokoroEngine.ensureBundledAssetsReady()) {
+                _kokoroReady.value = true
+                _kokoroDownloadStatus.value = "Kokoro offline voice ready"
+                return@launch
+            }
             _kokoroDownloadStatus.value = "Preparing Kokoro download..."
             val ok = kokoroEngine.downloadVoicePack { _, status ->
                 _kokoroDownloadStatus.value = status

@@ -99,55 +99,44 @@ fun HelpCenterScreen(
             item {
                 PolicySection(
                     title = "GETTING STARTED",
-                    content = "1. Launch OpenDroid and complete the onboarding setup\n" +
-                            "2. Grant the requested permissions (microphone, accessibility, etc.)\n" +
-                            "3. Go to Settings and enter your LLM provider API key\n" +
-                            "4. Start talking or typing commands!\n\n" +
-                            "Tip: Google Gemini is the default provider. Get a free API key at ai.google.dev"
+                    content = "1. Launch Matrix and complete the onboarding setup\n" +
+                            "2. Toggle the requested permissions (microphone, accessibility, etc.)\n" +
+                            "3. Start talking immediately — Matrix handles voice & automatic AI failover!"
                 )
             }
 
             item {
                 PolicySection(
                     title = "VOICE COMMANDS",
-                    content = "OpenDroid listens for the wake word \"Hey OpenDroid\" when the app is running.\n\n" +
+                    content = "Matrix listens for the wake word \"Hey Matrix\" or \"Mat\".\n\n" +
                             "Examples of what you can say:\n\n" +
+                            "• \"Matrix shut up\" / \"Mat shut\" (mutes & deafens)\n" +
+                            "• \"Mat shutdown\" (turns off background voice)\n" +
+                            "• \"Lock phone\"\n" +
                             "• \"Send a WhatsApp message to Mom saying I'll be late\"\n" +
                             "• \"Set an alarm for 7 AM tomorrow\"\n" +
                             "• \"Turn on the flashlight\"\n" +
-                            "• \"What's the weather like today?\"\n" +
-                            "• \"Play some music on Spotify\"\n" +
-                            "• \"Call John\"\n" +
-                            "• \"Take a photo\""
+                            "• \"Call John\""
                 )
             }
 
             item {
                 PolicySection(
-                    title = "SETTING UP API KEYS",
-                    content = "OpenDroid needs an LLM API key to generate responses:\n\n" +
-                            "1. Go to Settings → Provider API Keys\n" +
-                            "2. Enter your API key for the provider you want to use\n" +
-                            "3. Select that provider from the \"Active Brain Provider\" dropdown\n\n" +
-                            "Supported providers:\n" +
-                            "• Google Gemini (recommended for beginners)\n" +
-                            "• OpenAI (GPT-4, GPT-3.5)\n" +
-                            "• Anthropic Claude\n" +
-                            "• Groq (fast inference)\n" +
-                            "• Mistral AI, OpenRouter, Together AI, Cohere, DeepSeek, Opencode-Go\n" +
-                            "• Ollama (fully local, no API key needed)"
+                    title = "AI & AUTO-FAILOVER",
+                    content = "Matrix automatically switches between configured cloud providers (Google Gemini, Groq, OpenRouter, DeepSeek, Mistral) and on-device LiteRT-LM when rate limits or outages occur.\n\n" +
+                            "Voice runs Gemini Live first with Kokoro ONNX offline TTS as backup."
                 )
             }
 
             item {
                 PolicySection(
                     title = "ACCESSIBILITY SERVICE",
-                    content = "The Accessibility Service lets OpenDroid tap buttons and type in other apps (e.g., sending WhatsApp messages automatically).\n\n" +
+                    content = "The Accessibility Service lets Matrix tap buttons, type in other apps, and lock your screen.\n\n" +
                             "To enable it:\n" +
                             "1. Go to Android Settings → Accessibility\n" +
-                            "2. Find \"OpenDroid\" in Installed Services\n" +
+                            "2. Find \"Matrix\" in Installed Services\n" +
                             "3. Toggle it ON\n\n" +
-                            "Note: This is optional. Without it, OpenDroid will still open apps but may need you to tap the final \"Send\" button."
+                            "Note: This is optional. Without it, Matrix will still open apps and reply by voice."
                 )
             }
 
@@ -165,36 +154,33 @@ fun HelpCenterScreen(
             item {
                 PolicySection(
                     title = "MEMORY SYSTEM",
-                    content = "OpenDroid has 4 types of memory:\n\n" +
+                    content = "Matrix has 4 types of memory:\n\n" +
                             "• Working Memory — Current session context (auto-cleared)\n" +
                             "• Episodic Memory — Conversation history\n" +
                             "• Semantic Memory — Facts about you (name, preferences)\n" +
                             "• Procedural Memory — Learned task patterns\n\n" +
-                            "You can view and clear any memory type from the Memory tab."
+                            "You can view and clear any memory type from the Memory screen."
                 )
             }
 
             item {
                 PolicySection(
                     title = "TROUBLESHOOTING",
-                    content = "\"OpenDroid isn't responding\"\n" +
-                            "→ Check that your API key is valid and the provider is reachable.\n\n" +
+                    content = "\"Matrix isn't responding\"\n" +
+                            "→ Check that your internet connection is active or an on-device LiteRT-LM model is downloaded.\n\n" +
                             "\"Voice commands don't work\"\n" +
-                            "→ Make sure microphone permission is granted and the service is running.\n\n" +
+                            "→ Make sure microphone permission is toggled ON and not muted.\n\n" +
                             "\"WhatsApp messages aren't sending automatically\"\n" +
                             "→ Enable the Accessibility Service in Android Settings.\n\n" +
                             "\"App crashes on startup\"\n" +
-                            "→ Clear app data and re-enter your settings. Your API keys are encrypted and will need to be re-entered."
+                            "→ Clear app data and re-open Matrix."
                 )
             }
 
             item {
                 PolicySection(
                     title = "CONTACT & SUPPORT",
-                    content = "• GitHub: Report bugs and request features at github.com/JMAN730/opendroid\n" +
-                            "• Discord: Join our community for live help and discussion\n" +
-                            "• Security: Report vulnerabilities privately at github.com/JMAN730/opendroid/security/advisories/new, not in public issues or Discord\n\n" +
-                            "OpenDroid is open-source and community-driven. We welcome contributions!"
+                    content = "Report bugs or feature requests on the Matrix GitHub repository."
                 )
             }
         }

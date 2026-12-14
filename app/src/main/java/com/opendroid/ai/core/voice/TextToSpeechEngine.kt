@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.first
@@ -21,6 +22,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 class TextToSpeechEngine(
@@ -28,7 +30,9 @@ class TextToSpeechEngine(
     private val settingsRepository: SettingsRepository,
     private val client: OkHttpClient = OkHttpClient(),
     private val elevenLabsBaseUrl: String = "https://api.elevenlabs.io",
-    dispatcher: CoroutineDispatcher = Dispatchers.IO
+    dispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MatrixTtsWorker").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
 ) : TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
@@ -50,6 +54,14 @@ class TextToSpeechEngine(
     // deleteOnExit never runs on Android, so clips from earlier processes are still here.
     // speak() waits for this so it cannot delete a clip that is about to play.
     private val staleClipCleanup = scope.launch { deleteCachedClips() }
+
+    private val speakLock = Any()
+
+    fun prewarmKokoroAsync() {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { kokoroEngine.prewarmSession() }
+        }
+    }
 
     /** Called on the main thread with the id speak() returned, when that utterance ends. */
     var onCompletionListener: ((utteranceId: String) -> Unit)? = null
@@ -85,14 +97,35 @@ class TextToSpeechEngine(
      * this utterance, and not some other one, finishes.
      */
     fun speak(text: String, utteranceId: String = UUID.randomUUID().toString()): String {
-        val speechGeneration = generation.get()
+        // Single-speaker baton: stop any prior TTS/Kokoro utterance before queuing a new one
+        // so two voices never overlap simultaneously.
+        val speechGeneration = synchronized(speakLock) {
+            val next = generation.incrementAndGet()
+            inFlightCall?.cancel()
+            inFlightCall = null
+            synchronized(playerLock) { releasePlayerLocked() }
+            kokoroEngine.stop()
+            tts?.stop()
+            next
+        }
         scope.launch {
             staleClipCleanup.join()
             val config = settingsRepository.llmConfig.first()
             val apiKey = config.elevenLabsApiKey
             val voiceId = config.elevenLabsVoiceId.ifEmpty { "21m00Tcm4TlvDq8ikWAM" } // default Rachel voice
 
-            // 1. Offline Kokoro ONNX backup (primary local voice for Mobile Matrix)
+            // 1. Optional ElevenLabs key (only if explicitly configured)
+            if (apiKey.isNotEmpty()) {
+                try {
+                    val success = playElevenLabsTts(text, apiKey, voiceId, utteranceId, speechGeneration)
+                    if (success) return@launch
+                } catch (e: Exception) {
+                    // Fallback to Kokoro / system TTS if ElevenLabs fails
+                }
+            }
+
+            // 2. Offline Kokoro ONNX voice (bundled inside APK & extracted automatically)
+            kokoroEngine.ensureBundledAssetsReady()
             if (kokoroEngine.isReady() && generation.get() == speechGeneration) {
                 val kokoroSpoken = kokoroEngine.speakBlocking(text)
                 if (kokoroSpoken) {
@@ -103,21 +136,16 @@ class TextToSpeechEngine(
                 }
             }
 
-            // 2. Optional ElevenLabs key (only if explicitly configured)
-            if (apiKey.isNotEmpty()) {
-                try {
-                    val success = playElevenLabsTts(text, apiKey, voiceId, utteranceId, speechGeneration)
-                    if (success) return@launch
-                } catch (e: Exception) {
-                    // Fallback to system TTS if ElevenLabs fails
-                }
-            }
-
             // 3. System Android TTS safety fallback — must run on main thread.
             if (isInitialized && generation.get() == speechGeneration) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    if (result != TextToSpeech.SUCCESS && generation.get() == speechGeneration) {
+                        onCompletionListener?.invoke(utteranceId)
+                    }
                 }
+            } else if (generation.get() == speechGeneration) {
+                mainHandler.post { onCompletionListener?.invoke(utteranceId) }
             }
         }
         return utteranceId

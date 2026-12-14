@@ -38,6 +38,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -327,53 +329,50 @@ private fun PermissionsPanelContent(
         modifier = Modifier
             .fillMaxSize()
             .padding(padding)
-            .padding(24.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
-        Text(
-            text = "Required Permissions",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Configure permissions below to enable full autonomous features.",
-            fontSize = 13.sp,
-            color = TextSecondary,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Button(
-            onClick = onGrantAll,
-            enabled = grantAll.enabled,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 50.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = TextPrimary,
-                contentColor = DarkBackground,
-                disabledContainerColor = BorderColor,
-                disabledContentColor = TextSecondary,
-            ),
-            shape = RoundedCornerShape(8.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = grantAll.label,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Permissions",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = summaryLine(snapshot),
+                    fontSize = 12.sp,
+                    color = if (summaryHasBlocked(snapshot)) AccentRed else TextSecondary,
+                )
+            }
+            if (grantAll.enabled) {
+                Button(
+                    onClick = onGrantAll,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TextPrimary,
+                        contentColor = DarkBackground,
+                    ),
+                    shape = RoundedCornerShape(20.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "Allow All",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = summaryLine(snapshot),
-            fontSize = 12.sp,
-            color = if (summaryHasBlocked(snapshot)) AccentRed else TextSecondary,
-        )
         Spacer(modifier = Modifier.height(16.dp))
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             cards.forEachIndexed { index, card ->
                 if (index == firstManualIndex) {
@@ -391,19 +390,27 @@ private fun PermissionsPanelContent(
                     )
                     val appInfoAction = card in snapshot.appInfoOffered &&
                         status in setOf(CardStatus.MISSING, CardStatus.PARTIAL)
+                    val isGranted = status == CardStatus.GRANTED || status == CardStatus.MANUAL_GRANTED
                     PermissionCard(
                         title = cardTitle(card),
                         description = cardDescription(card),
                         statusLine = cardStatusLine(card, snapshot),
                         statusHasError = cardStatusHasError(card, snapshot),
-                        buttonLabel = cardButtonLabel(card, snapshot),
-                        buttonEnabled = cardActionEnabled(card, snapshot),
-                        buttonHasError = appInfoAction,
-                        onAction = {
-                            when {
-                                appInfoAction -> onAppInfo(card)
-                                runtime.isNotEmpty() -> onRuntimeCard(card)
-                                else -> onManualCard(card)
+                        checked = isGranted,
+                        onToggle = { wantEnable ->
+                            if (wantEnable) {
+                                when {
+                                    appInfoAction -> onAppInfo(card)
+                                    runtime.isNotEmpty() -> onRuntimeCard(card)
+                                    else -> onManualCard(card)
+                                }
+                            } else {
+                                // Android requires user to revoke permissions in system settings
+                                if (runtime.isNotEmpty()) {
+                                    onAppInfo(card)
+                                } else {
+                                    onManualCard(card)
+                                }
                             }
                         },
                     )
@@ -413,30 +420,21 @@ private fun PermissionsPanelContent(
 
         if (onFinished != null) {
             Spacer(modifier = Modifier.height(16.dp))
-            if (!allRequirementsHeld) {
-                Text(
-                    text = "You can continue now and grant the rest later in Settings → Permissions.",
-                    fontSize = 12.sp,
-                    color = TextSecondary,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
             Button(
                 onClick = onFinished,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .height(48.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (allRequirementsHeld) TextPrimary else CardBackground,
-                    contentColor = if (allRequirementsHeld) DarkBackground else TextPrimary,
+                    containerColor = TextPrimary,
+                    contentColor = DarkBackground,
                 ),
-                border = if (allRequirementsHeld) null else BorderStroke(1.dp, BorderColor),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(24.dp),
             ) {
                 Text(
-                    text = "Proceed to OpenDroid Agent",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    text = "Continue to Matrix",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
                 )
             }
         }
@@ -445,19 +443,10 @@ private fun PermissionsPanelContent(
 
 @Composable
 private fun ManualSettingsHeader() {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp)) {
         Text(
-            text = "NEEDS A TRIP TO SETTINGS",
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            letterSpacing = 1.sp,
-            color = TextPrimary,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Android does not allow these to be granted from inside an app. " +
-                "\"Grant all permissions\" cannot cover them → open each one yourself.",
+            text = "System Controls",
+            fontWeight = FontWeight.SemiBold,
             fontSize = 12.sp,
             color = TextSecondary,
         )
@@ -470,10 +459,8 @@ private fun PermissionCard(
     description: String,
     statusLine: String,
     statusHasError: Boolean,
-    buttonLabel: String,
-    buttonEnabled: Boolean,
-    buttonHasError: Boolean,
-    onAction: () -> Unit,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
 ) {
     val semanticsModifier = if (statusLine.isBlank()) {
         Modifier
@@ -488,51 +475,43 @@ private fun PermissionCard(
             .then(semanticsModifier)
             .clip(RoundedCornerShape(12.dp))
             .background(CardBackground)
-            .padding(16.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
                 color = TextPrimary,
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = description,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 color = TextSecondary,
             )
-            if (statusLine.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
+            if (statusHasError && statusLine.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = statusLine,
-                    fontSize = 12.sp,
-                    fontWeight = if (statusHasError) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (statusHasError) AccentRed else TextSecondary,
+                    fontSize = 11.sp,
+                    color = AccentRed,
                 )
             }
         }
-        Spacer(modifier = Modifier.width(16.dp))
-        Button(
-            onClick = onAction,
-            enabled = buttonEnabled,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (buttonHasError) AccentRed else TextPrimary,
-                contentColor = if (buttonHasError) Color.White else DarkBackground,
-                disabledContainerColor = BorderColor,
-                disabledContentColor = TextSecondary,
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = DarkBackground,
+                checkedTrackColor = TextPrimary,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = BorderColor,
             ),
-            shape = RoundedCornerShape(8.dp),
-        ) {
-            Text(
-                text = buttonLabel,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        )
     }
 }
 

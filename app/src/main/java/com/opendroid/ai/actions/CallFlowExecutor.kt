@@ -34,9 +34,18 @@ class CallFlowExecutor @Inject constructor(
         }
 
         return try {
+            val accService = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
             if (hasTelephony && canVerifyDirectCall(context)) {
                 val wasAlreadyInProgress = callFlowVerifier.isCallInProgress(context)
-                context.startActivity(Intent(Intent.ACTION_CALL, callUri).withNewTask())
+                val callIntent = Intent(Intent.ACTION_CALL, callUri).withNewTask()
+                val startedByAcc = accService?.let { runCatching { it.startActivity(callIntent); true }.getOrDefault(false) } ?: false
+                if (!startedByAcc) {
+                    context.startActivity(callIntent)
+                }
+                if (accService != null) {
+                    kotlinx.coroutines.delay(550)
+                    accService.tapDialerCallButton()
+                }
 
                 if (callFlowVerifier.awaitNewCallStarted(context, wasAlreadyInProgress)) {
                     ActionResult.Success(mapOf("message" to "Call started."))
@@ -44,7 +53,19 @@ class CallFlowExecutor @Inject constructor(
                     ActionResult.Failure("The call could not be verified as started. No call was reported as active.")
                 }
             } else {
-                context.startActivity(dialIntent)
+                val startedByAcc = accService?.let { runCatching { it.startActivity(dialIntent); true }.getOrDefault(false) } ?: false
+                if (!startedByAcc) {
+                    context.startActivity(dialIntent)
+                }
+                if (accService != null) {
+                    val wasAlreadyInProgress = callFlowVerifier.isCallInProgress(context)
+                    kotlinx.coroutines.delay(650)
+                    if (accService.tapDialerCallButton() &&
+                        callFlowVerifier.awaitNewCallStarted(context, wasAlreadyInProgress)
+                    ) {
+                        return ActionResult.Success(mapOf("message" to "Call started."))
+                    }
+                }
                 pendingDialerResult()
             }
         } catch (_: SecurityException) {

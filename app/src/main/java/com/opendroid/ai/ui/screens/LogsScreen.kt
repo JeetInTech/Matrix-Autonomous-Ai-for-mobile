@@ -19,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.opendroid.ai.core.crash.MatrixDiagnosticLogger
 import com.opendroid.ai.core.memory.MacroRecording
 import com.opendroid.ai.data.db.entities.TaskHistoryEntity
 import com.opendroid.ai.data.db.entities.UnknownActionEntity
@@ -39,8 +41,10 @@ fun LogsScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Execution Logs", "Action Errors")
+    val tabs = listOf("Runtime", "Executions", "Errors")
 
+    val context = LocalContext.current
+    val runtimeLogs by MatrixDiagnosticLogger.linesFlow.collectAsState()
     val history by viewModel.taskHistory.collectAsState()
     val actionErrors by viewModel.unknownActions.collectAsState()
     var selectedRunForMacro by remember { mutableStateOf<List<TaskHistoryEntity>?>(null) }
@@ -66,14 +70,45 @@ fun LogsScreen(
                     )
                 },
                 actions = {
-                    val hasLogs = if (selectedTab == 0) history.isNotEmpty() else actionErrors.isNotEmpty()
+                    IconButton(
+                        onClick = {
+                            val savedFile = MatrixDiagnosticLogger.exportReportFile(context)
+                            val reportText = MatrixDiagnosticLogger.buildReportText(context)
+                            savedFile?.let {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Saved report: ${it.absolutePath}",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            runCatching {
+                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "Matrix Diagnostic Logs")
+                                    putExtra(android.content.Intent.EXTRA_TEXT, reportText)
+                                }
+                                context.startActivity(android.content.Intent.createChooser(sendIntent, "Send Matrix Logs to PC"))
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Export logs report",
+                            tint = TextPrimary
+                        )
+                    }
+                    val hasLogs = when (selectedTab) {
+                        0 -> runtimeLogs.isNotEmpty()
+                        1 -> history.isNotEmpty()
+                        else -> actionErrors.isNotEmpty()
+                    }
                     if (hasLogs) {
                         IconButton(
                             onClick = {
-                                if (selectedTab == 0) {
-                                    viewModel.clearTaskHistory()
-                                } else {
-                                    viewModel.clearUnknownActions()
+                                when (selectedTab) {
+                                    0 -> MatrixDiagnosticLogger.clear()
+                                    1 -> viewModel.clearTaskHistory()
+                                    else -> viewModel.clearUnknownActions()
                                 }
                             }
                         ) {
@@ -133,6 +168,33 @@ fun LogsScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 if (selectedTab == 0) {
+                    if (runtimeLogs.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            items(runtimeLogs.asReversed()) { entry ->
+                                Text(
+                                    text = entry,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (entry.contains("fail", ignoreCase = true) || entry.contains("error", ignoreCase = true) || entry.contains("timeout", ignoreCase = true)) {
+                                        AccentRed
+                                    } else {
+                                        TextPrimary
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        EmptyStateView(
+                            title = "No runtime logs yet",
+                            subtitle = "Voice, Gemini Live, Kokoro, and LLM activity will appear here.",
+                            icon = Icons.Default.Info
+                        )
+                    }
+                } else if (selectedTab == 1) {
                     if (history.isNotEmpty()) {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -155,7 +217,7 @@ fun LogsScreen(
                     } else {
                         EmptyStateView(
                             title = "No executions recorded yet",
-                            subtitle = "Every step OpenDroid executes is archived here.",
+                            subtitle = "Every step Matrix executes is archived here.",
                             icon = Icons.Default.Info
                         )
                     }
@@ -173,7 +235,7 @@ fun LogsScreen(
                     } else {
                         EmptyStateView(
                             title = "All systems fully aligned",
-                            subtitle = "OpenDroid's Repair Engine has not encountered any unrecognized commands.",
+                            subtitle = "Matrix's Repair Engine has not encountered any unrecognized commands.",
                             icon = Icons.Default.CheckCircle,
                             iconColor = AccentCyan
                         )
@@ -317,7 +379,7 @@ fun UnknownActionCard(error: UnknownActionEntity) {
     }
 
     val explanation = when (error.fixStatus) {
-        "AUTO_FIXED" -> "Successfully auto-corrected by OpenDroid's Repair Engine."
+        "AUTO_FIXED" -> "Successfully auto-corrected by Matrix's Repair Engine."
         "REPLANNED" -> "Dynamically replanned and bypassed the unrecognized command."
         "FAILED" -> "Unrecognized system command failed execution."
         else -> "System anomaly tracked."

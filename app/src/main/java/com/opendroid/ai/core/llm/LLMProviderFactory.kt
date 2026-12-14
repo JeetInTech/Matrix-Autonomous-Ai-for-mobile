@@ -49,6 +49,22 @@ class LLMProviderFactory @Inject constructor(
     private val deviceStateProvider: DeviceStateProvider
 ) {
 
+    private val rateLimitedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun markRateLimited(providerName: String, cooldownMs: Long = 90_000L) {
+        val canonical = ProviderCatalog.canonicalName(providerName)
+        rateLimitedUntil[canonical] = System.currentTimeMillis() + cooldownMs
+    }
+
+    private fun isInCooldown(providerName: String): Boolean {
+        val until = rateLimitedUntil[ProviderCatalog.canonicalName(providerName)] ?: return false
+        if (System.currentTimeMillis() >= until) {
+            rateLimitedUntil.remove(ProviderCatalog.canonicalName(providerName))
+            return false
+        }
+        return true
+    }
+
     private val planningRequestRewriter = PlanningRequestRewriter(
         classifyComplexity = { intentClassifier.get().classifyComplexity(it) },
         registeredActions = { actionDispatcher.get().getAllRegisteredActions() },
@@ -118,6 +134,47 @@ class LLMProviderFactory @Inject constructor(
         return listOf(active) + availableFallbacks
     }
 
+    /**
+     * Builds the autonomous failover chain across all configured cloud providers and
+     * on-device fallbacks, pushing any rate-limited providers to the end so limits
+     * auto-switch seamlessly without manual user intervention.
+     */
+    suspend fun getAutonomousProviders(): List<LLMProvider> {
+        val config = settingsRepository.llmConfig.first()
+        val activeName = ProviderCatalog.canonicalName(config.activeProvider)
+
+        val candidateNames = buildList {
+            add(activeName)
+            config.fallbackProviders.map(ProviderCatalog::canonicalName).forEach { add(it) }
+            listOf(
+                "Google Gemini",
+                "Groq",
+                "OpenRouter",
+                "Mistral AI",
+                "OpenAI",
+                "Anthropic Claude",
+                "Together AI",
+                "Cohere",
+                "LiteRT-LM (On-device)",
+                "Gemma 4 (On-device)"
+            ).forEach { add(it) }
+        }.filter { ProviderCatalog.isKnown(it) }
+            .distinct()
+            .filter { it == activeName || isConfigured(config, it) }
+
+        val healthy = candidateNames.filter { !isInCooldown(it) }
+        val cooled = candidateNames.filter { isInCooldown(it) }
+        val ordered = (healthy + cooled).mapNotNull { providerName ->
+            val provider = getProviderByName(providerName)
+            if (providerName == activeName || runCatching { provider.isAvailable() }.getOrDefault(false)) {
+                provider
+            } else {
+                null
+            }
+        }
+        return ordered.ifEmpty { listOf(getActiveProvider()) }
+    }
+
     suspend fun recordPlanningLatency(response: LLMResponse): LatencyBudgetResult? =
         runCatching { onDeviceLatencyTracker.recordPlanning(response) }.getOrNull()
 
@@ -184,7 +241,13 @@ class WrappedLLMProvider(
         val resolved = resolveRequest(request)
         val registrations = registerSecrets(resolved)
         return try {
-            executeWithRetry(resolved) { delegate.complete(it) }
+            try {
+                executeWithRetry(resolved) { delegate.complete(it) }
+            } catch (primaryErr: com.opendroid.ai.core.llm.error.LLMException) {
+                val altModel = alternateModelForError(name, resolved.model.orEmpty(), primaryErr)
+                    ?: throw primaryErr
+                executeWithRetry(resolved.copy(model = altModel)) { delegate.complete(it) }
+            }
         } finally {
             registrations.asReversed().forEach(AutoCloseable::close)
         }
@@ -195,13 +258,15 @@ class WrappedLLMProvider(
         val registrations = registerSecrets(resolved)
         var attempt = 1
         var emitted = false
+        var triedAltModel = false
+        var activeRequest = resolved
         // A failure thrown by our own collector (e.g. a Room write per chunk) is not the provider's.
         var collectorFailure: Throwable? = null
         val startedAt = retryRuntime.nowMillis()
         try {
             while (true) {
                 try {
-                    delegate.streamComplete(resolved).collect { chunk ->
+                    delegate.streamComplete(activeRequest).collect { chunk ->
                         if (chunk.isNotEmpty()) {
                             emitted = true
                             try {
@@ -213,16 +278,26 @@ class WrappedLLMProvider(
                         }
                     }
                     if (!emitted) {
-                        throw LLMErrorMapper.malformed(name, resolved.model.orEmpty(), transient = true)
+                        throw LLMErrorMapper.malformed(name, activeRequest.model.orEmpty(), transient = true)
                     }
                     break
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (throwable: Throwable) {
                     if (throwable === collectorFailure) throw throwable
-                    val failure = LLMErrorMapper.fromThrowable(name, resolved.model.orEmpty(), throwable)
+                    val failure = LLMErrorMapper.fromThrowable(name, activeRequest.model.orEmpty(), throwable)
+                    if (!emitted && !triedAltModel) {
+                        val alt = alternateModelForError(name, activeRequest.model.orEmpty(), failure)
+                        if (alt != null) {
+                            triedAltModel = true
+                            activeRequest = activeRequest.copy(model = alt)
+                            attempt = 1
+                            continue
+                        }
+                    }
+                    if (isQuotaOrRateLimit(failure)) throw failure
                     val delayMillis = proposedDelayMillis(failure, attempt)
-                    if (emitted || !shouldRetry(resolved, failure, attempt, startedAt, delayMillis)) throw failure
+                    if (emitted || !shouldRetry(activeRequest, failure, attempt, startedAt, delayMillis)) throw failure
                     retryRuntime.delayMillis(delayMillis)
                     attempt++
                 }
@@ -275,6 +350,7 @@ class WrappedLLMProvider(
                 throw cancellation
             } catch (throwable: Throwable) {
                 val failure = LLMErrorMapper.fromThrowable(name, request.model.orEmpty(), throwable)
+                if (isQuotaOrRateLimit(failure)) throw failure
                 val delayMillis = proposedDelayMillis(failure, attempt)
                 if (!shouldRetry(request, failure, attempt, startedAt, delayMillis)) throw failure
                 retryRuntime.delayMillis(delayMillis)
@@ -318,6 +394,28 @@ class WrappedLLMProvider(
         request.providerConfig?.endpoint?.takeIf(String::isNotBlank)?.let {
             add(SecretRegistry.register(it))
         }
+    }
+
+    private fun isQuotaOrRateLimit(failure: com.opendroid.ai.core.llm.error.LLMException): Boolean =
+        failure.error == com.opendroid.ai.core.llm.error.LLMError.RateLimited ||
+            failure.error == com.opendroid.ai.core.llm.error.LLMError.QuotaExhausted ||
+            failure.error == com.opendroid.ai.core.llm.error.LLMError.ModelUnavailable
+
+    private fun alternateModelForError(
+        providerName: String,
+        currentModel: String,
+        failure: com.opendroid.ai.core.llm.error.LLMException
+    ): String? {
+        if (!isQuotaOrRateLimit(failure)) return null
+        val canonical = ProviderCatalog.canonicalName(providerName)
+        val alternatives = when (canonical) {
+            "Google Gemini" -> listOf("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash")
+            "Groq" -> listOf("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
+            "OpenRouter" -> listOf("meta-llama/llama-3.3-70b-instruct:free", "openrouter/auto")
+            "Mistral AI" -> listOf("mistral-small-latest", "mistral-large-latest")
+            else -> emptyList()
+        }
+        return alternatives.firstOrNull { it != currentModel }
     }
 
     private companion object {

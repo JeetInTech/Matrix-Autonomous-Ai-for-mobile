@@ -264,6 +264,8 @@ class SpeakerVerificationEngine @Inject constructor(
         }
 
         if (voicedFrames < MIN_VOICED_FRAMES) return null
+        val voicingRatio = voicedFrames.toFloat() / totalFrames.coerceAtLeast(1)
+        if (f0Values.isEmpty() && voicingRatio < 0.25f) return null
 
         val vec = FloatArray(EMBEDDING_DIM)
         for (b in 0 until NUM_BANDS) {
@@ -272,7 +274,6 @@ class SpeakerVerificationEngine @Inject constructor(
 
         val f0Mean = if (f0Values.isNotEmpty()) f0Values.average().toFloat() / 300f else 0.4f
         val f0Std = if (f0Values.size > 1) stdDev(f0Values) / 100f else 0.1f
-        val voicingRatio = voicedFrames.toFloat() / totalFrames.coerceAtLeast(1)
         val f0Stability = (1f - f0Std).coerceIn(0f, 1f)
 
         vec[16] = f0Mean
@@ -365,18 +366,30 @@ class SpeakerVerificationEngine @Inject constructor(
         return (dot / denom).coerceIn(-1f, 1f)
     }
 
+    private fun builtInVoiceprint(): FloatArray? {
+        val raw = runCatching { com.opendroid.ai.BuildConfig.MATRIX_VOICEPRINT_EMBEDDING }.getOrDefault("").trim()
+        if (raw.isBlank()) return null
+        val parts = raw.split(",").mapNotNull { it.trim().toFloatOrNull() }
+        return if (parts.size == EMBEDDING_DIM) parts.toFloatArray() else null
+    }
+
     private fun loadStatus(): VoiceprintStatus {
+        val hasStored = prefs.contains(KEY_EMBEDDING)
+        val hasBuiltIn = !hasStored && builtInVoiceprint() != null
         return VoiceprintStatus(
-            enabled = prefs.getBoolean(KEY_ENABLED, false),
-            sampleCount = prefs.getInt(KEY_SAMPLE_COUNT, 0),
+            enabled = if (hasBuiltIn) prefs.getBoolean(KEY_ENABLED, true) else prefs.getBoolean(KEY_ENABLED, false),
+            sampleCount = if (hasBuiltIn) TARGET_SAMPLES else prefs.getInt(KEY_SAMPLE_COUNT, 0),
             threshold = prefs.getFloat(KEY_THRESHOLD, DEFAULT_THRESHOLD)
         )
     }
 
     private fun loadEmbedding(): FloatArray? {
-        val raw = prefs.getString(KEY_EMBEDDING, null) ?: return null
-        val parts = raw.split(",").mapNotNull { it.toFloatOrNull() }
-        return if (parts.size == EMBEDDING_DIM) parts.toFloatArray() else null
+        val raw = prefs.getString(KEY_EMBEDDING, null)
+        if (!raw.isNullOrBlank()) {
+            val parts = raw.split(",").mapNotNull { it.toFloatOrNull() }
+            if (parts.size == EMBEDDING_DIM) return parts.toFloatArray()
+        }
+        return builtInVoiceprint()
     }
 
     private fun saveEmbedding(vec: FloatArray, count: Int) {
@@ -388,14 +401,14 @@ class SpeakerVerificationEngine @Inject constructor(
 
     companion object {
         const val TARGET_SAMPLES = 3
-        const val DEFAULT_THRESHOLD = 0.78f
+        const val DEFAULT_THRESHOLD = 0.76f
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SIZE = 400
         private const val HOP_SIZE = 160
         private const val NUM_BANDS = 16
         private const val EMBEDDING_DIM = 24
-        private const val MIN_VOICED_FRAMES = 10
-        private const val VOICED_RMS_THRESHOLD = 0.012f
+        private const val MIN_VOICED_FRAMES = 8
+        private const val VOICED_RMS_THRESHOLD = 0.010f
 
         private const val PREFS_NAME = "matrix_speaker_voiceprint"
         private const val KEY_ENABLED = "voiceprint_enabled"

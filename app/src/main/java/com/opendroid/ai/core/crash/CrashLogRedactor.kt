@@ -64,6 +64,7 @@ object CrashLogRedactor {
         // real key (`sk-inval**********6789`), which is still key material.
         Regex("""\bsk-[A-Za-z0-9_\-*]{6,}""") to REDACTED,
         Regex("""\bAIza[A-Za-z0-9_\-*]{10,}""") to REDACTED,
+        Regex("""\bAQ\.[A-Za-z0-9_\-*]{10,}""") to REDACTED,
         Regex("""\b(?:gsk|hf|r8|shpat|ghp|gho|ghs|glpat)_[A-Za-z0-9_\-*]{8,}""") to REDACTED,
         Regex("""\bxai-[A-Za-z0-9_\-*]{8,}""") to REDACTED,
         Regex("""\bcsk-[A-Za-z0-9_\-*]{8,}""") to REDACTED

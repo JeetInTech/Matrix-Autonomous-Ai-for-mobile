@@ -56,7 +56,9 @@ class MemoryExtractor @Inject constructor(
         Regex("I live in ([a-zA-Z\\s,]+)", RegexOption.IGNORE_CASE) to "user_location",
         Regex("my office address is ([a-zA-Z0-9\\s,]+)", RegexOption.IGNORE_CASE) to "office_address",
         Regex("my home address is ([a-zA-Z0-9\\s,]+)", RegexOption.IGNORE_CASE) to "home_address",
-        Regex("my phone number is ([0-9+\\-]+)", RegexOption.IGNORE_CASE) to "user_phone"
+        Regex("my phone number is ([0-9+\\-]+)", RegexOption.IGNORE_CASE) to "user_phone",
+        Regex("(?:i prefer|my preference is)\\s+(.+?)[.!?]*$", RegexOption.IGNORE_CASE) to "user_preference_latest",
+        Regex("remember(?:\\s+that)?\\s+(?:i\\s+)?(?:prefer|like|always\\s+use|work\\s+at)\\s+(.+?)[.!?]*$", RegexOption.IGNORE_CASE) to "user_preference_remembered"
     )
 
     suspend fun extractFacts(messages: List<ChatMessage>) {

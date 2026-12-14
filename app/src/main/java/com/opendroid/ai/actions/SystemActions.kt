@@ -239,6 +239,11 @@ class SystemActions @Inject constructor(
         ToggleFlashlightAction(),
         SetVolumeAction(),
         SetBrightnessAction(),
+        ToggleAutoBrightnessAction(),
+        OpenBatterySaverSettingsAction(),
+        OpenLocationSettingsAction(),
+        OpenAirplaneSettingsAction(),
+        OpenDarkModeSettingsAction(),
         OpenAppAction(),
         LockScreenAction(),
         RestartDeviceAction(),
@@ -392,13 +397,88 @@ class SystemActions @Inject constructor(
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     context.startActivity(intent)
-                    ActionResult(false, "I need your permission to change system settings. I've opened the settings page — just flip the switch to allow OpenDroid, then try again!", null, true)
+                    ActionResult(false, "I need your permission to change system settings. I've opened the settings page — just flip the switch to allow Matrix, then try again!", null, true)
                 }
             } catch (e: Exception) {
                 Log.e("SetBrightness", "Brightness failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't change the brightness right now. Please try again.")
             }
         }
+    }
+
+    private class ToggleAutoBrightnessAction : Action {
+        override val name: String = "TOGGLE_AUTO_BRIGHTNESS"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val requested = (params["state"] ?: params["on"] ?: "toggle").lowercase().trim()
+            if (!Settings.System.canWrite(context)) {
+                val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                    data = "package:${context.packageName}".toUri()
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                return ActionResult.UserActionRequired("I need Modify System Settings permission to toggle auto-brightness. I opened Settings for you, Sir.")
+            }
+            return try {
+                val current = Settings.System.getInt(
+                    context.contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+                val targetAuto = when (requested) {
+                    "on", "true", "enable", "yes" -> true
+                    "off", "false", "disable", "no" -> false
+                    else -> current != Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                }
+                Settings.System.putInt(
+                    context.contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    if (targetAuto) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+                ActionResult(true, "Auto-brightness turned ${if (targetAuto) "on" else "off"}, Sir.", null)
+            } catch (e: Exception) {
+                ActionResult(false, null, "Couldn't change auto-brightness right now.")
+            }
+        }
+    }
+
+    private class OpenBatterySaverSettingsAction : Action {
+        override val name: String = "OPEN_BATTERY_SAVER_SETTINGS"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult =
+            openRestrictedSystemSettings(
+                context,
+                Settings.ACTION_BATTERY_SAVER_SETTINGS,
+                "Android restricts apps from flipping Battery Saver silently. I opened Battery Saver settings for you, Sir."
+            )
+    }
+
+    private class OpenLocationSettingsAction : Action {
+        override val name: String = "OPEN_LOCATION_SETTINGS"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult =
+            openRestrictedSystemSettings(
+                context,
+                Settings.ACTION_LOCATION_SOURCE_SETTINGS,
+                "Android restricts apps from toggling GPS silently. I opened Location settings for you, Sir."
+            )
+    }
+
+    private class OpenAirplaneSettingsAction : Action {
+        override val name: String = "OPEN_AIRPLANE_SETTINGS"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult =
+            openRestrictedSystemSettings(
+                context,
+                Settings.ACTION_AIRPLANE_MODE_SETTINGS,
+                "Android restricts third-party apps from changing Airplane Mode. I opened Airplane Mode settings for you, Sir."
+            )
+    }
+
+    private class OpenDarkModeSettingsAction : Action {
+        override val name: String = "OPEN_DARK_MODE_SETTINGS"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult =
+            openRestrictedSystemSettings(
+                context,
+                Settings.ACTION_DISPLAY_SETTINGS,
+                "System-wide dark mode is controlled in Display settings. I opened Display settings for you, Sir."
+            )
     }
 
     private class OpenAppAction : Action {
@@ -434,10 +514,37 @@ class SystemActions @Inject constructor(
             return if (matchedPackage != null) {
                 val intent = pm.getLaunchIntentForPackage(matchedPackage)
                 if (intent != null) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                    // Wait 2 seconds for app transition to prevent race conditions in subsequent steps
-                    kotlinx.coroutines.delay(2000)
+                    intent.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    )
+                    // AccessibilityService bypasses Android 10-15 background activity launch blocks
+                    // when reopening apps while Matrix is in background.
+                    val accService = OpenDroidAccessibilityService.getInstance()
+                    var launched = false
+                    if (accService != null) {
+                        launched = runCatching { accService.startActivity(intent); true }.getOrDefault(false)
+                    }
+                    if (!launched) {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            val opts = android.app.ActivityOptions.makeBasic()
+                                .setPendingIntentBackgroundActivityStartMode(
+                                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                                )
+                                .toBundle()
+                            context.startActivity(intent, opts)
+                        } else {
+                            context.startActivity(intent)
+                        }
+                    }
+                    kotlinx.coroutines.delay(350)
+                    val activePkg = accService?.rootInActiveWindow?.packageName?.toString()
+                    if (accService != null && activePkg != null && activePkg != matchedPackage && activePkg == context.packageName) {
+                        // Retry once from accessibility if focus stayed in Matrix
+                        runCatching { accService.startActivity(intent) }
+                        kotlinx.coroutines.delay(300)
+                    }
                     ActionResult(true, "$appName is open!", null)
                 } else {
                     ActionResult(false, null, "Launcher intent not found for $matchedPackage")
@@ -501,8 +608,9 @@ class SystemActions @Inject constructor(
             val message = params["message"] ?: params["question"] ?: "Do you want to proceed with this action?"
 
             return askForConfirmation(message) { prompt ->
-                // Speak the confirmation warning
-                agentLoop.get().onSpeakCallback?.invoke(prompt)
+                // Speak the confirmation warning through the centralized response controller
+                val loop = agentLoop.get()
+                loop.responseController.speakPrompt(loop.responseController.currentTurnId(), prompt)
 
                 // Display Toast on main thread
                 try {
@@ -596,8 +704,11 @@ class SystemActions @Inject constructor(
     private class RecordScreenAction : Action {
         override val name: String = "RECORD_SCREEN"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            val start = params["start"]?.toBoolean() ?: true
-            return ActionResult(true, if (start) "Screen recording started (simulated)" else "Screen recording stopped (simulated)", null)
+            return ActionResult(
+                false,
+                null,
+                "Screen recording requires an interactive MediaProjection prompt and is not supported hands-free yet, Sir."
+            )
         }
     }
 
@@ -979,7 +1090,7 @@ class SystemActions @Inject constructor(
             val text = params["text"] ?: return ActionResult(false, null, "No text provided to copy")
             return try {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                val clip = android.content.ClipData.newPlainText("OpenDroid", text)
+                val clip = android.content.ClipData.newPlainText("Matrix", text)
                 clipboard.setPrimaryClip(clip)
                 ActionResult(true, "Copied to clipboard: \"${text.take(50)}${if (text.length > 50) "..." else ""}\"", null)
             } catch (e: Exception) {
@@ -1144,6 +1255,15 @@ class SystemActions @Inject constructor(
                 "on", "true", "enable", "yes" -> true
                 "off", "false", "disable", "no" -> false
                 else -> true // default to on if ambiguous
+            }
+        }
+
+        fun openRestrictedSystemSettings(context: Context, action: String, guidance: String): ActionResult {
+            return try {
+                context.startActivity(Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                ActionResult.UserActionRequired(guidance)
+            } catch (_: Exception) {
+                ActionResult(false, null, "Couldn't open that Android settings screen right now.")
             }
         }
     }

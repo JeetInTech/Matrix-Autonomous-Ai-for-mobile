@@ -103,6 +103,8 @@ class CommunicationActions internal constructor(
 
     fun getActions(): List<Action> = listOf(
         MakeCallAction(),
+        AnswerCallAction(),
+        EndCallAction(),
         SendWhatsAppAction(),
         SendTelegramAction(),
         OpenTelegramAction(),
@@ -206,6 +208,53 @@ class CommunicationActions internal constructor(
                     question = "I couldn't find '$contact' in your contacts. What's their number?",
                     metadata = mapOf("param" to "contact")
                 )
+            }
+        }
+    }
+
+    private class AnswerCallAction : Action {
+        override val name: String = "ANSWER_INCOMING_CALL"
+        @Suppress("DEPRECATION")
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+                return ActionResult(false, null, "Answering calls by voice requires Android 8 or newer.")
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
+                return ActionResult(false, null, "Answer Phone Calls permission is required to answer calls by voice.")
+            }
+            return try {
+                val tm = context.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+                    ?: return ActionResult(false, null, "Telecom service is unavailable on this device.")
+                tm.acceptRingingCall()
+                ActionResult(true, "Answering the call, Sir.", null)
+            } catch (e: SecurityException) {
+                ActionResult(false, null, "Answer Phone Calls permission is required.")
+            } catch (e: Exception) {
+                ActionResult(false, null, "I couldn't answer the call right now.")
+            }
+        }
+    }
+
+    private class EndCallAction : Action {
+        override val name: String = "END_ACTIVE_CALL"
+        @Suppress("DEPRECATION")
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+                return ActionResult(false, null, "Ending calls by voice requires Android 9 or newer.")
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
+                return ActionResult(false, null, "Answer Phone Calls permission is required to end calls.")
+            }
+            return try {
+                val tm = context.getSystemService(Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+                    ?: return ActionResult(false, null, "Telecom service is unavailable on this device.")
+                val ended = tm.endCall()
+                if (ended) ActionResult(true, "Call ended, Sir.", null)
+                else ActionResult(false, null, "No active call to end.")
+            } catch (e: SecurityException) {
+                ActionResult(false, null, "Answer Phone Calls permission is required.")
+            } catch (e: Exception) {
+                ActionResult(false, null, "I couldn't end the call right now.")
             }
         }
     }

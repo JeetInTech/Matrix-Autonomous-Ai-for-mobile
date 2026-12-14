@@ -160,7 +160,7 @@ fun RoutinesScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "As you use apps like Gmail, Calendar, and Slack, OpenDroid detects repeated patterns and suggests automations here.",
+                                text = "As you use apps like Gmail, Calendar, and Slack, Matrix detects repeated patterns and suggests automations here.",
                                 color = AppTheme.colors.textSecondary,
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp
@@ -270,7 +270,7 @@ fun RoutinesScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Tracked Events: ${recentEvents.size} recent activities logged.\nOpenDroid securely analyzes on-device app switches to learn your daily routines without cloud data transfer.",
+                            text = "Tracked Events: ${recentEvents.size} recent activities logged.\nMatrix securely analyzes on-device app switches to learn your daily routines without cloud data transfer.",
                             color = AppTheme.colors.textSecondary,
                             fontSize = 12.sp,
                             lineHeight = 18.sp

@@ -282,6 +282,7 @@ fun OpenDroidNavigation(
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Chat : Screen("chat", "Chat", Icons.Default.Chat)
+    object Skills : Screen("skills", "Skills", Icons.Default.Bolt)
     object Plan : Screen("plan", "Plan", Icons.Default.List)
     object Memory : Screen("memory", "Memory", Icons.Default.Star)
     object Social : Screen("social", "Social", Icons.Default.Share)
@@ -340,7 +341,7 @@ fun MainDashboard(
 
     val tabs = listOf(
         Screen.Chat,
-        Screen.Plan,
+        Screen.Skills,
         Screen.Memory,
         Screen.Macros,
         Screen.History,
@@ -359,14 +360,14 @@ fun MainDashboard(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)) {
                     Text(
-                        text = "Matrix",
+                        text = "Matrix One",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = AppTheme.colors.textPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Voice-first assistant",
+                        text = "Creator: Sangramjeet Ghosh",
                         fontSize = 12.sp,
                         color = AppTheme.colors.textSecondary
                     )
@@ -457,6 +458,7 @@ fun MainDashboard(
                             onOpenSettings = { currentTab = Screen.Settings },
                             onOpenDrawer = { scope.launch { drawerState.open() } }
                         )
+                        Screen.Skills -> SkillsScreen()
                         Screen.Plan -> PlanScreen(viewModel = planViewModel)
                         Screen.Memory -> MemoryScreen(viewModel = memoryViewModel)
                         Screen.Social -> SocialScreen(viewModel = socialViewModel)

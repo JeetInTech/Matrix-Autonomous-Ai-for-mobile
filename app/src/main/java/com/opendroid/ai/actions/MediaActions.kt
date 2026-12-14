@@ -37,13 +37,76 @@ class MediaActions @Inject constructor(
     ) : Action {
         override val name: String = "PLAY_MUSIC"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            val query = params["query"] ?: ""
-            val app = params["app"] ?: "spotify"
+            val query = params["query"]?.trim().orEmpty()
+            val app = params["app"]?.trim()?.ifBlank { null } ?: "brave_youtube"
             return try {
                 val normalizedApp = app.lowercase()
-                if (normalizedApp !in setOf("spotify", "youtube", "local")) {
+                if (normalizedApp !in setOf("brave_youtube", "brave", "youtube", "local", "phone", "spotify")) {
                     return ActionResult(false, null, "That music app is not supported.")
                 }
+
+                // Default regular process: open Brave, navigate to YouTube, and search the requested song.
+                if (normalizedApp == "brave_youtube" || normalizedApp == "brave") {
+                    val url = if (query.isNotEmpty()) {
+                        "https://m.youtube.com/results?search_query=${URLEncoder.encode(query, "UTF-8")}"
+                    } else {
+                        "https://m.youtube.com"
+                    }
+                    val braveIntent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+                        setPackage("com.brave.browser")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    val launchedBrave = runCatching {
+                        if (braveIntent.resolveActivity(context.packageManager) != null) {
+                            context.startActivity(braveIntent)
+                            true
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+                    if (!launchedBrave) {
+                        val anyBrowser = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(anyBrowser)
+                    }
+                    val spoken = if (query.isNotEmpty()) {
+                        "Opened YouTube in Brave for $query, Sir."
+                    } else {
+                        "Opened YouTube in Brave, Sir."
+                    }
+                    return ActionResult(true, spoken, null)
+                }
+
+                // Local phone music app path (or explicit configured package if passed).
+                if (normalizedApp == "local" || normalizedApp == "phone") {
+                    val customPkg = params["packageName"]?.trim().orEmpty()
+                    if (customPkg.isNotEmpty()) {
+                        val pkgIntent = context.packageManager.getLaunchIntentForPackage(customPkg)?.apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        if (pkgIntent != null) {
+                            context.startActivity(pkgIntent)
+                            return ActionResult(true, "Opened your music app, Sir.", null)
+                        }
+                    }
+                    val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                        putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
+                        putExtra(MediaStore.EXTRA_MEDIA_TITLE, query)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (intent.resolveActivity(context.packageManager) == null) {
+                        return ActionResult(false, null, "No local music player app was found on this device.")
+                    }
+                    context.startActivity(intent)
+                    return if (playbackVerifier.awaitVerifiedPlayback(context, "local", query)) {
+                        ActionResult(true, if (query.isNotEmpty()) "Playing '$query', Sir." else "Music is playing, Sir.", null)
+                    } else {
+                        ActionResult(true, "Opened your phone music app, Sir.", null)
+                    }
+                }
+
+                // Explicit Spotify or YouTube Music path
                 val encQuery = URLEncoder.encode(query, "UTF-8")
                 val intent = when (normalizedApp) {
                     "spotify" -> {
@@ -51,15 +114,8 @@ class MediaActions @Inject constructor(
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                     }
-                    "youtube" -> {
-                        Intent(Intent.ACTION_VIEW, "https://music.youtube.com/search?q=$encQuery".toUri()).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    }
                     else -> {
-                        Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
-                            putExtra(MediaStore.EXTRA_MEDIA_TITLE, query)
+                        Intent(Intent.ACTION_VIEW, "https://music.youtube.com/search?q=$encQuery".toUri()).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                     }

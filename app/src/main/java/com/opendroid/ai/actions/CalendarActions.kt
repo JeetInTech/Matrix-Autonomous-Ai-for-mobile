@@ -4,13 +4,17 @@ import com.opendroid.ai.core.util.DurationParser
 import com.opendroid.ai.core.util.EventTimeParser
 import com.opendroid.ai.core.util.EventTimeParser.EventMoment
 
+import android.Manifest
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.opendroid.ai.actions.base.Action
 import com.opendroid.ai.actions.base.ActionResult
 import com.opendroid.ai.core.agent.VisionEngine
@@ -49,10 +53,11 @@ class CalendarActions @Inject constructor(
         CreateTaskAction(),
         ReadNotesAction(memoryRepository),
         ReadAndRememberScreenAction(visionEngine, memoryRepository),
-        RecallMemoryAction(memoryRepository),
+        RecallMemoryAction(memoryRepository, personalGrowthEngine),
         QueryKnowledgeGraphAction(personalGrowthEngine),
         UpdatePreferenceAction(personalGrowthEngine),
-        SaveSensitiveInfoAction(personalGrowthEngine)
+        SaveSensitiveInfoAction(personalGrowthEngine),
+        ForgetMemoryAction(memoryRepository, personalGrowthEngine)
     )
 
     private companion object {
@@ -75,7 +80,128 @@ class CalendarActions @Inject constructor(
                 null
             }
 
-        /** Writing to the calendar directly needs WRITE_CALENDAR, which the app deliberately doesn't declare. */
+        /** Directly inserts into the synced Google Calendar + attaches a popup reminder when WRITE_CALENDAR is granted. */
+        fun tryInsertGoogleCalendarEvent(
+            context: Context,
+            title: String,
+            description: String,
+            moment: EventMoment,
+            durationSeconds: Int,
+            location: String? = null,
+            rrule: String? = null,
+            reminderMinutes: Int = 10
+        ): Long? {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+                return null
+            }
+            return try {
+                val cr = context.contentResolver
+                val calId = findPreferredGoogleCalendarId(cr) ?: return null
+                val begin = if (moment.hasTime) moment.begin else moment.begin.toLocalDate().atStartOfDay(ZoneOffset.UTC)
+                val end = if (moment.hasTime) begin.plusSeconds(durationSeconds.toLong()) else begin.plusDays(1)
+
+                val values = ContentValues().apply {
+                    put(CalendarContract.Events.CALENDAR_ID, calId)
+                    put(CalendarContract.Events.TITLE, title)
+                    put(CalendarContract.Events.DESCRIPTION, description)
+                    put(CalendarContract.Events.DTSTART, begin.toInstant().toEpochMilli())
+                    put(CalendarContract.Events.DTEND, end.toInstant().toEpochMilli())
+                    put(CalendarContract.Events.ALL_DAY, if (moment.hasTime) 0 else 1)
+                    put(CalendarContract.Events.EVENT_TIMEZONE, if (moment.hasTime) begin.zone.id else "UTC")
+                    put(CalendarContract.Events.HAS_ALARM, 1)
+                    if (!location.isNullOrBlank()) put(CalendarContract.Events.EVENT_LOCATION, location)
+                    if (!rrule.isNullOrBlank()) put(CalendarContract.Events.RRULE, rrule)
+                }
+                val uri = cr.insert(CalendarContract.Events.CONTENT_URI, values) ?: return null
+                val eventId = uri.lastPathSegment?.toLongOrNull() ?: return null
+
+                val remValues = ContentValues().apply {
+                    put(CalendarContract.Reminders.EVENT_ID, eventId)
+                    put(CalendarContract.Reminders.MINUTES, reminderMinutes)
+                    put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                }
+                runCatching { cr.insert(CalendarContract.Reminders.CONTENT_URI, remValues) }
+                eventId
+            } catch (e: Exception) {
+                Log.w("CalendarActions", "Direct calendar insert failed, using editor fallback: ${e.message}")
+                null
+            }
+        }
+
+        private fun findPreferredGoogleCalendarId(cr: android.content.ContentResolver): Long? {
+            val projection = arrayOf(
+                CalendarContract.Calendars._ID,
+                CalendarContract.Calendars.ACCOUNT_TYPE,
+                CalendarContract.Calendars.IS_PRIMARY,
+                CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL
+            )
+            var fallbackId: Long? = null
+            var googleId: Long? = null
+            cr.query(CalendarContract.Calendars.CONTENT_URI, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(CalendarContract.Calendars._ID)
+                val typeIdx = cursor.getColumnIndex(CalendarContract.Calendars.ACCOUNT_TYPE)
+                val primaryIdx = cursor.getColumnIndex(CalendarContract.Calendars.IS_PRIMARY)
+                val accessIdx = cursor.getColumnIndex(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL)
+                while (cursor.moveToNext()) {
+                    val access = if (accessIdx >= 0) cursor.getInt(accessIdx) else 0
+                    if (access < CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) continue
+                    val id = cursor.getLong(idIdx)
+                    val accType = if (typeIdx >= 0) cursor.getString(typeIdx).orEmpty() else ""
+                    val isPrimary = if (primaryIdx >= 0) cursor.getInt(primaryIdx) == 1 else false
+                    if (accType.equals("com.google", ignoreCase = true)) {
+                        if (isPrimary) return id
+                        if (googleId == null) googleId = id
+                    }
+                    if (fallbackId == null) fallbackId = id
+                }
+            }
+            return googleId ?: fallbackId
+        }
+
+        /** Queries CalendarContract.Instances directly when READ_CALENDAR is granted. */
+        fun queryCalendarEventsSummary(context: Context, startMs: Long, endMs: Long, periodLabel: String): String? {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+                return null
+            }
+            return try {
+                val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().apply {
+                    ContentUris.appendId(this, startMs)
+                    ContentUris.appendId(this, endMs)
+                }.build()
+                val projection = arrayOf(
+                    CalendarContract.Instances.TITLE,
+                    CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.ALL_DAY
+                )
+                val timeFmt = java.text.SimpleDateFormat("EEE h:mm a", Locale.getDefault())
+                val events = mutableListOf<String>()
+                context.contentResolver.query(
+                    uri, projection, null, null, "${CalendarContract.Instances.BEGIN} ASC"
+                )?.use { cursor ->
+                    val titleIdx = cursor.getColumnIndex(CalendarContract.Instances.TITLE)
+                    val beginIdx = cursor.getColumnIndex(CalendarContract.Instances.BEGIN)
+                    val allDayIdx = cursor.getColumnIndex(CalendarContract.Instances.ALL_DAY)
+                    while (cursor.moveToNext() && events.size < 8) {
+                        val t = cursor.getString(titleIdx)?.trim().orEmpty().ifEmpty { "Untitled event" }
+                        val begin = cursor.getLong(beginIdx)
+                        val allDay = allDayIdx >= 0 && cursor.getInt(allDayIdx) == 1
+                        val whenStr = if (allDay) "All day" else timeFmt.format(java.util.Date(begin))
+                        events.add("$whenStr: $t")
+                    }
+                } ?: return null
+
+                if (events.isEmpty()) {
+                    "Your Google Calendar is clear for $periodLabel, Sir."
+                } else {
+                    "Here is your schedule for $periodLabel, Sir: ${events.joinToString("; ")}."
+                }
+            } catch (e: Exception) {
+                Log.w("CalendarActions", "Failed to read calendar instances: ${e.message}")
+                null
+            }
+        }
+
+        /** Writing to the calendar directly needs WRITE_CALENDAR; falls back to ACTION_INSERT when missing. */
         fun calendarInsertIntent(
             title: String,
             description: String,
@@ -125,12 +251,29 @@ class CalendarActions @Inject constructor(
             val moment = parseEventMoment(params["date"], dateTimeText, clock)
             val durationText = params["duration"]?.takeIf { it.isNotBlank() }
             val durationSeconds = durationText?.let { EventTimeParser.parseDurationSeconds(it) }
+            val effectiveDuration = durationSeconds ?: DEFAULT_EVENT_SECONDS
+            val description = params["description"] ?: "Created by Matrix"
+
+            if (moment != null) {
+                val insertedId = tryInsertGoogleCalendarEvent(
+                    context = context,
+                    title = title,
+                    description = description,
+                    moment = moment,
+                    durationSeconds = effectiveDuration,
+                    location = params["location"]
+                )
+                if (insertedId != null) {
+                    val whenHint = dateTimeText.ifBlank { "that date" }
+                    return ActionResult(true, "Added '$title' to your Google Calendar for $whenHint, Sir.", null)
+                }
+            }
 
             val intent = calendarInsertIntent(
                 title = title,
-                description = params["description"] ?: "Created by OpenDroid",
+                description = description,
                 moment = moment,
-                durationSeconds = durationSeconds ?: DEFAULT_EVENT_SECONDS
+                durationSeconds = effectiveDuration
             ).apply {
                 params["location"]?.takeIf { it.isNotBlank() }?.let {
                     putExtra(CalendarContract.Events.EVENT_LOCATION, it)
@@ -159,7 +302,7 @@ class CalendarActions @Inject constructor(
             val timeStr = params["time"]
                 ?: return ActionResult(false, null, "Time is required. Use format like '5 am' or '7:30'")
 
-            val label = params["label"]?.trim() ?: "OpenDroid Alarm"
+            val label = params["label"]?.trim() ?: "Matrix Alarm"
 
             // Parse time string to hour + minute
             val parsed = EventTimeParser.parseClockTime(timeStr)
@@ -271,7 +414,7 @@ class CalendarActions @Inject constructor(
         override val name: String = "SET_TIMER"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             val durationSecs = params["duration"]?.let { DurationParser.parseToSeconds(it) } ?: 60
-            val label = params["label"] ?: "OpenDroid Timer"
+            val label = params["label"] ?: "Matrix Timer"
             return try {
                 val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
                     putExtra(AlarmClock.EXTRA_LENGTH, durationSecs)
@@ -326,6 +469,15 @@ class CalendarActions @Inject constructor(
     private class ListCalendarTodayAction : Action {
         override val name: String = "LIST_CALENDAR_TODAY"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            if (params["openApp"] != "true") {
+                val start = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
+                }.timeInMillis
+                val end = start + 24L * 60L * 60L * 1000L
+                queryCalendarEventsSummary(context, start, end, "today")?.let {
+                    return ActionResult(true, it, null)
+                }
+            }
             return try {
                 val builder = CalendarContract.CONTENT_URI.buildUpon()
                 builder.appendPath("time")
@@ -335,7 +487,7 @@ class CalendarActions @Inject constructor(
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                ActionResult(true, "Here's your calendar for today.", null)
+                ActionResult(true, "Opened your calendar for today, Sir.", null)
             } catch (e: Exception) {
                 Log.e("ListCalendarToday", "Calendar failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't open your calendar.")
@@ -346,6 +498,15 @@ class CalendarActions @Inject constructor(
     private class ListCalendarWeekAction : Action {
         override val name: String = "LIST_CALENDAR_WEEK"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            if (params["openApp"] != "true") {
+                val start = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
+                }.timeInMillis
+                val end = start + 7L * 24L * 60L * 60L * 1000L
+                queryCalendarEventsSummary(context, start, end, "this week")?.let {
+                    return ActionResult(true, it, null)
+                }
+            }
             return try {
                 val builder = CalendarContract.CONTENT_URI.buildUpon()
                 builder.appendPath("time")
@@ -355,7 +516,7 @@ class CalendarActions @Inject constructor(
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                ActionResult(true, "Here's your week at a glance.", null)
+                ActionResult(true, "Opened your calendar for this week, Sir.", null)
             } catch (e: Exception) {
                 Log.e("ListCalendarWeek", "Calendar failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't open your calendar.")
@@ -371,10 +532,40 @@ class CalendarActions @Inject constructor(
             val moment = parseEventMoment(null, dateTimeText, clock)
             val repeatText = params["repeat"]?.takeIf { it.isNotBlank() }
             val repeat = repeatText?.let { EventTimeParser.parseRepeatRule(it) }
+            val description = params["description"] ?: "Created by Matrix"
+
+            if (moment != null) {
+                val triggerMs = moment.begin.toInstant().toEpochMilli()
+                val repeatIntervalMs = when {
+                    repeat?.rule?.contains("DAILY", ignoreCase = true) == true -> 24L * 60L * 60L * 1000L
+                    repeat?.rule?.contains("WEEKLY", ignoreCase = true) == true -> 7L * 24L * 60L * 60L * 1000L
+                    else -> null
+                }
+                com.opendroid.ai.core.routine.MatrixReminderScheduler.scheduleReminder(
+                    context = context,
+                    title = title,
+                    triggerAtMillis = triggerMs,
+                    repeatIntervalMillis = repeatIntervalMs
+                )
+
+                val insertedId = tryInsertGoogleCalendarEvent(
+                    context = context,
+                    title = "Reminder: $title",
+                    description = description,
+                    moment = moment,
+                    durationSeconds = 30 * 60,
+                    rrule = repeat?.rule,
+                    reminderMinutes = 0
+                )
+                if (insertedId != null) {
+                    val whenStr = dateTimeText.ifBlank { "that time" }
+                    return ActionResult(true, "Reminder set for '$title' at $whenStr on Google Calendar, Sir.", null)
+                }
+            }
 
             val intent = calendarInsertIntent(
                 title = title,
-                description = params["description"] ?: "Created by OpenDroid",
+                description = description,
                 moment = moment,
                 durationSeconds = DEFAULT_EVENT_SECONDS
             ).apply {
@@ -400,9 +591,22 @@ class CalendarActions @Inject constructor(
                 params["description"],
                 params["priority"]?.let { "Priority: $it" },
                 params["list"]?.let { "List: $it" }
-            ).filter { it.isNotBlank() }.joinToString("\n").ifEmpty { "Created by OpenDroid" }
+            ).filter { it.isNotBlank() }.joinToString("\n").ifEmpty { "Created by Matrix" }
 
-            // There is no task store in the app, so the task lives in the calendar once the user saves it.
+            if (moment != null) {
+                val insertedId = tryInsertGoogleCalendarEvent(
+                    context = context,
+                    title = "Task: $title",
+                    description = description,
+                    moment = moment,
+                    durationSeconds = DEFAULT_EVENT_SECONDS,
+                    reminderMinutes = 15
+                )
+                if (insertedId != null) {
+                    return ActionResult(true, "Added task '$title' to your Google Calendar, Sir.", null)
+                }
+            }
+
             val intent = calendarInsertIntent(title, description, moment, DEFAULT_EVENT_SECONDS)
             return openCalendarEditor(
                 context,
@@ -498,27 +702,54 @@ class CalendarActions @Inject constructor(
     }
 
     private class RecallMemoryAction(
-        private val memoryRepository: MemoryRepository
+        private val memoryRepository: MemoryRepository,
+        private val personalGrowthEngine: dagger.Lazy<PersonalGrowthEngine>
     ) : Action {
         override val name: String = "RECALL_MEMORY"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            val query = params["query"] ?: params["topic"]
+            val query = (params["query"] ?: params["topic"])?.trim()
                 ?: return ActionResult(false, null, "Please specify what you would like to recall.")
 
             return try {
+                val stop = setOf("what", "which", "who", "when", "where", "how", "do", "does", "did", "is", "are", "the", "a", "an", "my", "i", "about", "me", "say", "prefer")
+                val tokens = query.lowercase()
+                    .replace(Regex("[^a-z0-9\\s]"), " ")
+                    .split(Regex("\\s+"))
+                    .filter { it.length >= 3 && it !in stop }
+                    .ifEmpty { listOf(query.lowercase()) }
+
                 val allMemories = memoryRepository.getMemoriesByType(MemoryType.SEMANTIC)
-                val matches = allMemories.filter {
-                    it.key.contains(query, ignoreCase = true) || it.value.contains(query, ignoreCase = true)
+                val semanticMatches = allMemories
+                    .filter { mem ->
+                        !mem.key.startsWith("pkg_node_") && mem.key != "pkg_relations_index" &&
+                            !mem.key.startsWith("contact_pref_")
+                    }
+                    .mapNotNull { mem ->
+                        val hay = "${mem.key} ${mem.value}".lowercase()
+                        val score = (if (hay.contains(query.lowercase())) 5 else 0) +
+                            tokens.count { hay.contains(it) }
+                        if (score > 0) score to mem.value else null
+                    }
+
+                val graphMatches = personalGrowthEngine.get().getSnapshot().nodes.values
+                    .mapNotNull { node ->
+                        val hay = "${node.label} ${node.summary} ${node.category.name}".lowercase()
+                        val score = (if (hay.contains(query.lowercase())) 5 else 0) +
+                            tokens.count { hay.contains(it) }
+                        if (score > 0) score to "${node.label}: ${node.summary}" else null
+                    }
+
+                val combined = (semanticMatches + graphMatches)
+                    .sortedByDescending { it.first }
+                    .map { it.second }
+                    .distinct()
+                    .take(4)
+
+                if (combined.isEmpty()) {
+                    return ActionResult(true, "I don't have any saved information about '$query', Sir.", null)
                 }
 
-                if (matches.isEmpty()) {
-                    return ActionResult(true, "I don't have any saved information or notes about '$query'.", null)
-                }
-
-                val formatted = matches.sortedByDescending { it.timestamp }.take(5).joinToString("\n\n---\n\n") { memory ->
-                    memory.value
-                }
-                ActionResult(true, "Here is what I found about '$query':\n\n$formatted", null)
+                ActionResult(true, "Here is what I remember, Sir: ${combined.joinToString("; ")}.", null)
             } catch (e: Exception) {
                 Log.e("RecallMemory", "Failed to recall memory: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't retrieve memory right now.")
@@ -591,6 +822,50 @@ class CalendarActions @Inject constructor(
             } catch (e: Exception) {
                 Log.e("UpdatePreference", "Failed to update preference: ${e.message}")
                 ActionResult(false, null, "Failed to save preference.")
+            }
+        }
+    }
+
+    private class ForgetMemoryAction(
+        private val memoryRepository: MemoryRepository,
+        private val personalGrowthEngine: dagger.Lazy<PersonalGrowthEngine>
+    ) : Action {
+        override val name: String = "FORGET_MEMORY"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val target = (params["query"] ?: params["key"] ?: params["topic"])?.trim().orEmpty()
+            if (target.isEmpty()) return ActionResult(false, null, "Please tell me what to forget.")
+
+            return try {
+                val stop = setOf("my", "the", "a", "an", "that", "this", "is", "are", "i", "do", "what", "preference", "remember")
+                val tokens = target.lowercase().split(Regex("\\s+")).filter { it.length >= 3 && it !in stop }
+                    .ifEmpty { listOf(target.lowercase()) }
+
+                var deletedCount = 0
+                val allSemantic = memoryRepository.getMemoriesByType(MemoryType.SEMANTIC)
+                for (mem in allSemantic) {
+                    val hay = "${mem.key} ${mem.value}".lowercase()
+                    if (tokens.any { hay.contains(it) }) {
+                        memoryRepository.deleteMemory(mem.key)
+                        deletedCount++
+                    }
+                }
+
+                val snapshot = personalGrowthEngine.get().getSnapshot()
+                for (node in snapshot.nodes.values) {
+                    val hay = "${node.label} ${node.summary}".lowercase()
+                    if (tokens.any { hay.contains(it) } && personalGrowthEngine.get().deleteNode(node.id)) {
+                        deletedCount++
+                    }
+                }
+
+                if (deletedCount > 0) {
+                    ActionResult(true, "Forgotten, Sir. Removed $deletedCount memory entries about $target.", null)
+                } else {
+                    ActionResult(true, "I didn't have any saved memory matching '$target', Sir.", null)
+                }
+            } catch (e: Exception) {
+                Log.e("ForgetMemory", "Failed to delete memory: ${e.message}")
+                ActionResult(false, null, "Couldn't delete that memory right now.")
             }
         }
     }

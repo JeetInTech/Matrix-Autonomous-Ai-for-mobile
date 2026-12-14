@@ -782,10 +782,10 @@ object ActionSchema {
 
         ActionDefinition(
             name = "PLAY_MUSIC",
-            description = "Plays music on Spotify or YouTube",
+            description = "Plays music on Brave YouTube by default, local phone music app, or Spotify when explicitly asked",
             params = listOf(
-                ParamDefinition("query", ParamType.STRING, true, "Song, artist, or playlist name"),
-                ParamDefinition("app", ParamType.ENUM, false, "Music app", listOf("spotify", "youtube", "local"), "spotify")
+                ParamDefinition("query", ParamType.STRING, false, "Song, artist, or playlist name", defaultValue = ""),
+                ParamDefinition("app", ParamType.ENUM, false, "Music app", listOf("brave_youtube", "brave", "local", "phone", "youtube", "spotify"), "brave_youtube")
             ),
             examples = listOf("play Arijit Singh", "play Bollywood hits"),
             category = ActionCategory.MEDIA
@@ -1383,6 +1383,102 @@ object ActionSchema {
                 "plan a social media campaign"
             ),
             category = ActionCategory.SOCIAL
+        ),
+        ActionDefinition(
+            name = "ANSWER_INCOMING_CALL",
+            description = "Answers an incoming ringing phone call by voice",
+            params = emptyList(),
+            examples = listOf("answer the call", "pick up the call"),
+            category = ActionCategory.COMMUNICATION,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "END_ACTIVE_CALL",
+            description = "Ends or rejects the active/ringing phone call",
+            params = emptyList(),
+            examples = listOf("end the call", "reject the call", "hang up"),
+            category = ActionCategory.COMMUNICATION,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "GO_BACK",
+            description = "Navigates back in the current screen",
+            params = emptyList(),
+            examples = listOf("go back", "back"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "GO_HOME",
+            description = "Returns to the Android home screen",
+            params = emptyList(),
+            examples = listOf("go home", "return to home"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "SWITCH_APP",
+            description = "Opens recent apps switcher or switches directly to another app",
+            params = listOf(ParamDefinition("appName", ParamType.STRING, false, "Optional target app name")),
+            examples = listOf("switch app", "recent apps", "switch to WhatsApp"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "GET_ACTIVE_APP",
+            description = "Identifies which application is currently in the foreground",
+            params = emptyList(),
+            examples = listOf("which app is open", "what app am I in"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "TOGGLE_AUTO_BRIGHTNESS",
+            description = "Turns adaptive/auto brightness on or off",
+            params = listOf(ParamDefinition("state", ParamType.STRING, false, "on, off, or toggle", defaultValue = "toggle")),
+            examples = listOf("turn on auto brightness", "disable auto brightness"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "OPEN_BATTERY_SAVER_SETTINGS",
+            description = "Opens Android Battery Saver settings",
+            params = emptyList(),
+            examples = listOf("turn on battery saver", "open battery saver"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "OPEN_LOCATION_SETTINGS",
+            description = "Opens Android Location/GPS settings",
+            params = emptyList(),
+            examples = listOf("open location settings", "turn on location"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "OPEN_AIRPLANE_SETTINGS",
+            description = "Opens Android Airplane Mode settings",
+            params = emptyList(),
+            examples = listOf("turn on airplane mode", "open airplane mode"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "OPEN_DARK_MODE_SETTINGS",
+            description = "Opens Android Display settings for system dark mode",
+            params = emptyList(),
+            examples = listOf("open dark mode settings", "turn on system dark mode"),
+            category = ActionCategory.SYSTEM,
+            isSimple = true
+        ),
+        ActionDefinition(
+            name = "FORGET_MEMORY",
+            description = "Deletes stored long-term facts or preferences matching a topic",
+            params = listOf(ParamDefinition("query", ParamType.STRING, true, "Preference or fact to forget")),
+            examples = listOf("forget that preference", "forget my theme preference"),
+            category = ActionCategory.PRODUCTIVITY,
+            isSimple = true
         )
     )
 
@@ -1423,6 +1519,16 @@ object ActionSchema {
     fun isNeverAutoApprove(actionName: String): Boolean =
         ALL_ACTIONS.firstOrNull { it.name == actionName }?.neverAutoApprove ?: false
 
+    /** Excluded capabilities removed from Matrix planning/execution. */
+    val DISABLED_MATRIX_ACTIONS: Set<String> = setOf(
+        "SMART_HOME", "TOGGLE_LIGHT", "SET_THERMOSTAT", "LOCK_DOOR",
+        "PAY_UPI", "CHECK_BALANCE", "SPLIT_BILL",
+        "ORDER_FOOD", "ORDER_GROCERY", "SEARCH_AMAZON", "SEARCH_FLIPKART", "ADD_TO_CART",
+        "SEND_EMAIL", "READ_EMAILS",
+        "OPEN_BATTERY_SAVER_SETTINGS", "OPEN_LOCATION_SETTINGS",
+        "OPEN_AIRPLANE_SETTINGS", "OPEN_DARK_MODE_SETTINGS"
+    )
+
     /**
      * Build strict schema text for LLM prompt.
      * This is the key function — LLM gets typed schema and cannot invent actions.
@@ -1433,7 +1539,7 @@ object ActionSchema {
         sb.appendLine("You MUST pick from ONLY these actions. Any action NOT in this list is INVALID.")
         sb.appendLine()
 
-        val activeActions = ALL_ACTIONS.filter { it.name != "PAY_UPI" }
+        val activeActions = ALL_ACTIONS.filter { it.name !in DISABLED_MATRIX_ACTIONS }
         ActionCategory.values().forEach { category ->
             val categoryActions = activeActions.filter { it.category == category }
             if (categoryActions.isEmpty()) return@forEach
@@ -1477,7 +1583,7 @@ object ActionSchema {
         val sb = StringBuilder()
         var categoryIndex = 1
 
-        val activeActions = ALL_ACTIONS.filter { it.name != "PAY_UPI" }
+        val activeActions = ALL_ACTIONS.filter { it.name !in DISABLED_MATRIX_ACTIONS }
         ActionCategory.values().forEach { category ->
             val categoryActions = activeActions.filter { it.category == category }
             if (categoryActions.isEmpty()) return@forEach

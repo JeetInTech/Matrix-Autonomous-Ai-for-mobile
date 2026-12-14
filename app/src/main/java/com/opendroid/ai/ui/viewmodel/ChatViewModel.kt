@@ -51,6 +51,15 @@ class ChatViewModel(
     val liveVoiceTranscript: StateFlow<String>
         get() = geminiLiveVoiceClient?.lastTranscript ?: fallbackTranscript
 
+    val isVoiceMuted: StateFlow<Boolean>
+        get() = com.opendroid.ai.core.service.OpenDroidService.isMutedFlow
+
+    val isVoiceBackupActive: StateFlow<Boolean>
+        get() = com.opendroid.ai.core.service.OpenDroidService.isVoiceBackupActive
+
+    val micLevel: StateFlow<Float>
+        get() = com.opendroid.ai.core.service.OpenDroidService.micLevelFlow
+
     val llmConfig: StateFlow<LLMConfig> = settingsRepository.llmConfig
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LLMConfig())
 
@@ -333,16 +342,57 @@ class ChatViewModel(
         }
     }
 
-    fun startLiveVoiceIfIdle(onFallbackMessage: (String) -> Unit = {}) {
+    fun startLiveVoiceIfIdle(
+        context: Context? = null,
+        onFallbackMessage: (String) -> Unit = {}
+    ) {
+        if (com.opendroid.ai.core.service.OpenDroidService.isVoiceBackupActive.value &&
+            !com.opendroid.ai.core.service.OpenDroidService.isMutedFlow.value
+        ) {
+            return
+        }
+        if (context != null) {
+            try {
+                context.startForegroundService(
+                    android.content.Intent(context, com.opendroid.ai.core.service.OpenDroidService::class.java).apply {
+                        action = com.opendroid.ai.core.service.OpenDroidService.ACTION_START_LIVE_VOICE
+                    }
+                )
+                return
+            } catch (_: Exception) {
+            }
+        }
         val client = geminiLiveVoiceClient ?: return
         if (!client.isActive()) {
             client.startSession { reason ->
-                onFallbackMessage("$reason — switching to Kokoro/Offline backup, Sir.")
+                onFallbackMessage(reason)
             }
         }
     }
 
-    fun muteAndDeafenVoice() {
+    fun muteAndDeafenVoice(context: Context? = null) {
         geminiLiveVoiceClient?.stopSession()
+        if (context != null) {
+            try {
+                context.startService(
+                    android.content.Intent(context, com.opendroid.ai.core.service.OpenDroidService::class.java).apply {
+                        action = com.opendroid.ai.core.service.OpenDroidService.ACTION_MUTE_DEAFEN
+                    }
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun shutdownMatrix(context: Context) {
+        geminiLiveVoiceClient?.stopSession()
+        try {
+            context.startService(
+                android.content.Intent(context, com.opendroid.ai.core.service.OpenDroidService::class.java).apply {
+                    action = com.opendroid.ai.core.service.OpenDroidService.ACTION_SHUTDOWN
+                }
+            )
+        } catch (_: Exception) {
+        }
     }
 }

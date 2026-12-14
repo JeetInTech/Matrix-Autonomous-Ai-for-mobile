@@ -102,16 +102,19 @@ class ActionDispatcher @Inject constructor(
 
     // ── Centralized Action Registry ─────────────────────────────────
     private val actionsMap: Map<String, Action> = buildMap {
-        putAll(systemActions.getActions().associateBy { it.name })
-        putAll(communicationActions.getActions().associateBy { it.name })
+        val disabledSystem = setOf(
+            "OPEN_BATTERY_SAVER_SETTINGS", "OPEN_LOCATION_SETTINGS",
+            "OPEN_AIRPLANE_SETTINGS", "OPEN_DARK_MODE_SETTINGS"
+        )
+        val disabledComms = setOf("SEND_EMAIL", "READ_EMAILS")
+
+        putAll(systemActions.getActions().filter { it.name !in disabledSystem }.associateBy { it.name })
+        putAll(communicationActions.getActions().filter { it.name !in disabledComms }.associateBy { it.name })
         putAll(calendarActions.getActions().associateBy { it.name })
         putAll(transportActions.getActions().associateBy { it.name })
         putAll(informationActions.getActions().associateBy { it.name })
         putAll(mediaActions.getActions().associateBy { it.name })
-        putAll(foodShoppingActions.getActions().associateBy { it.name })
-        putAll(smartHomeActions.getActions().associateBy { it.name })
-        // Drop PAY_UPI for Mobile Matrix (no risky auto-UPI payment triggers)
-        putAll(financeActions.getActions().filter { it.name != "PAY_UPI" }.associateBy { it.name })
+        // FoodShopping, SmartHome, and Finance are completely excluded per user specification.
         putAll(macroActions.getActions().associateBy { it.name })
         putAll(advancedControlActions.getActions().associateBy { it.name })
         putAll(notificationActions.getActions().associateBy { it.name })

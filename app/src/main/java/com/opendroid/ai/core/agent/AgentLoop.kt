@@ -520,6 +520,15 @@ class AgentLoop @Inject constructor(
     // Silences speech in progress; set by the TTS service and called from cancelCurrentTask.
     var onStopSpeakingCallback: (() -> Unit)? = null
 
+    // Notifies the voice service when a turn ends, whether or not anything was spoken, so
+    // the mic never remains paused after an error, cancellation, or non-spoken state.
+    var onTurnFinishedCallback: ((spokeSomething: Boolean) -> Unit)? = null
+
+    val responseController = MatrixResponseController(
+        speak = { text -> onSpeakCallback?.invoke(text) },
+        stopSpeaking = { onStopSpeakingCallback?.invoke() }
+    )
+
     // The contact picker the running task is waiting on, if any. Only its card may answer,
     // so a tap on an older card can never be read as an answer to this one.
     private class ActiveContactPicker(val messageId: String)
@@ -734,6 +743,13 @@ class AgentLoop @Inject constructor(
     }
 
     private suspend fun processQueryLocked(userMsg: ChatMessage, query: String, context: Context, sessionId: String) {
+                val turnId = responseController.beginTurn()
+                val turnStartMs = System.currentTimeMillis()
+                try {
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(
+                    "TurnStart",
+                    "input=\"${query.take(160)}\" session=${sessionId.take(6)}"
+                )
                 // Each new task starts with a clean slate: a stale error card from an
                 // earlier request must not outlive the request it described. A plan that
                 // card had paused can no longer be resumed, so it fails.
@@ -746,18 +762,58 @@ class AgentLoop @Inject constructor(
                 val complexity = intentClassifier.classifyComplexity(query)
                 val isMultiStep = complexity != QueryComplexity.SIMPLE
 
-                // 1. Alias resolution — bypass LLM for simple, single-action commands ONLY
+                // 1. Deterministic 0ms Skill & Alias resolution — bypass LLM for single-action commands ONLY
                 if (!isMultiStep) {
                     val lastExecuted = lastExecutedActionsBySession[sessionId]
                     val contextual = AliasResolver.resolveContextual(query, lastExecuted?.action, lastExecuted?.params)
                     if (contextual != null) {
-                        executeAliasDirect(contextual, query, context, sessionId)
+                        executeAliasDirect(contextual, query, context, sessionId, turnId = turnId)
                         return
+                    }
+
+                    // User-configured & built-in 0ms Skills run before generic alias heuristics
+                    when (val skill = MatrixSkillRegistry.match(context, query)) {
+                        is MatrixSkillRegistry.SkillMatch.InstantReply -> {
+                            val elapsedMs = System.currentTimeMillis() - turnStartMs
+                            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(
+                                "Skill",
+                                "${skill.skillName} -> \"${skill.replyText}\" (${elapsedMs}ms)"
+                            )
+                            val replyMsg = ChatMessage(
+                                id = UUID.randomUUID().toString(),
+                                text = skill.replyText,
+                                sender = ChatMessage.Sender.AGENT,
+                                modelBadge = "skill"
+                            )
+                            conversationRepository.insertMessage(sessionId, replyMsg)
+                            memoryManager.storeMessage(replyMsg, sessionId)
+                            _agentState.value = AgentState.Speaking(skill.replyText)
+                            responseController.speakFinal(turnId, skill.replyText)
+                            return
+                        }
+                        is MatrixSkillRegistry.SkillMatch.DirectAction -> {
+                            val elapsedMs = System.currentTimeMillis() - turnStartMs
+                            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(
+                                "Skill",
+                                "${skill.skillName} action=${skill.action} (${elapsedMs}ms)"
+                            )
+                            executeAliasDirect(
+                                AliasResolver.ActionHint(skill.action, skill.params),
+                                query,
+                                context,
+                                sessionId,
+                                spokenOverride = skill.spokenAck,
+                                skipApprovalPrompt = true,
+                                turnId = turnId
+                            )
+                            return
+                        }
+                        null -> Unit
                     }
 
                     val alias = AliasResolver.resolve(query)
                     if (alias != null) {
-                        executeAliasDirect(alias, query, context, sessionId)
+                        executeAliasDirect(alias, query, context, sessionId, turnId = turnId)
                         return
                     }
 
@@ -769,7 +825,7 @@ class AgentLoop @Inject constructor(
                                 "SET_ALARM",
                                 mapOf("time" to timeStr, "label" to "Alarm")
                             )
-                            executeAliasDirect(alarmHint, query, context, sessionId)
+                            executeAliasDirect(alarmHint, query, context, sessionId, turnId = turnId)
                             return
                         }
                     }
@@ -782,7 +838,7 @@ class AgentLoop @Inject constructor(
                                 "SET_TIMER",
                                 mapOf("duration" to durationSecs.toString(), "label" to "Timer")
                             )
-                            executeAliasDirect(timerHint, query, context, sessionId)
+                            executeAliasDirect(timerHint, query, context, sessionId, turnId = turnId)
                             return
                         }
                     }
@@ -794,7 +850,7 @@ class AgentLoop @Inject constructor(
                             "READ_AND_REMEMBER_SCREEN",
                             mapOf("topic" to topic, "save_as" to "note")
                         )
-                        executeAliasDirect(readAndRememberHint, query, context, sessionId)
+                        executeAliasDirect(readAndRememberHint, query, context, sessionId, turnId = turnId)
                         return
                     }
 
@@ -805,11 +861,11 @@ class AgentLoop @Inject constructor(
                             "RECALL_MEMORY",
                             mapOf("query" to recallQuery)
                         )
-                        executeAliasDirect(recallHint, query, context, sessionId)
+                        executeAliasDirect(recallHint, query, context, sessionId, turnId = turnId)
                         return
                     }
 
-                    // 1f. Matrix 0ms offline fast-path (open/close app, call, web search, time/date)
+                    // 1g. Matrix 0ms offline fast-path fallback
                     when (val fast = FastOfflineCommandRouter.resolve(query)) {
                         is FastOfflineCommandRouter.FastResult.InstantReply -> {
                             val replyMsg = ChatMessage(
@@ -821,7 +877,7 @@ class AgentLoop @Inject constructor(
                             conversationRepository.insertMessage(sessionId, replyMsg)
                             memoryManager.storeMessage(replyMsg, sessionId)
                             _agentState.value = AgentState.Speaking(fast.replyText)
-                            onSpeakCallback?.invoke(fast.replyText)
+                            responseController.speakFinal(turnId, fast.replyText)
                             return
                         }
                         is FastOfflineCommandRouter.FastResult.DirectAction -> {
@@ -830,7 +886,9 @@ class AgentLoop @Inject constructor(
                                 query,
                                 context,
                                 sessionId,
-                                spokenOverride = fast.spokenAck
+                                spokenOverride = fast.spokenAck,
+                                skipApprovalPrompt = true,
+                                turnId = turnId
                             )
                             return
                         }
@@ -845,48 +903,150 @@ class AgentLoop @Inject constructor(
                 } else {
                     executeSimpleQuery(userMsg, sessionId)
                 }
+                } finally {
+                    onTurnFinishedCallback?.invoke(responseController.hasSpokenFinal(turnId))
+                }
     }
 
     /**
-     * Execute an alias-resolved command directly, bypassing the LLM.
-     * Builds a single-step Plan and runs it through the normal plan execution pipeline.
+     * Execute a single-step deterministic skill/alias directly without redundant pre-speech
+     * or LLM re-evaluation chatter: Plan -> Execute Action -> Format & Emit ONE Response.
      */
     private suspend fun executeAliasDirect(
         alias: AliasResolver.ActionHint,
         originalQuery: String,
         context: Context,
         sessionId: String,
-        spokenOverride: String? = null
+        spokenOverride: String? = null,
+        skipApprovalPrompt: Boolean = false,
+        turnId: Long = responseController.currentTurnId()
     ) {
         try {
-            val speechText = spokenOverride ?: humanizePreSpeech(alias.action)
-            onSpeakCallback?.invoke(speechText)
-
-            // Save agent response
-            val replyMsg = ChatMessage(
-                id = UUID.randomUUID().toString(),
-                text = speechText,
-                sender = ChatMessage.Sender.AGENT,
-                modelBadge = "alias"
-            )
-            conversationRepository.insertMessage(sessionId, replyMsg)
-            memoryManager.storeMessage(replyMsg, sessionId)
-
-            // Build a single-step plan from the alias
             val plan = buildSingleStepPlan(originalQuery, alias.action, alias.baseParams)
-
             val validated = planManager.startNewPlan(plan, context, PlanStatus.PROPOSED)
-            val approval = settingsRepository.llmConfig.first().approvalSettings()
-            if (AutoApprovalPolicy.shouldAutoApprove(approval.mode, approval.grantedActions, validated, originalQuery)) {
-                executePlanLoop(validated, context, sessionId, autoApproved = true)
-            } else {
+            val liveConfig = settingsRepository.llmConfig.first()
+            val shouldRunNow = skipApprovalPrompt ||
+                alias.action in setOf("MUTE_DEAFEN", "MATRIX_SHUTDOWN", "LOCK_SCREEN", "TAKE_SCREENSHOT") ||
+                AutoApprovalPolicy.shouldExecuteAutonomously(
+                    explicitMode = liveConfig.autoMode,
+                    legacyAutoConfirm = liveConfig.autoConfirmPlans,
+                    explicitGrantedActions = liveConfig.grantedActions?.keys,
+                    plan = validated,
+                    userText = originalQuery
+                )
+
+            if (!shouldRunNow) {
                 proposePlan(validated, sessionId)
+                return
             }
+
+            // Control actions stop TTS / service immediately, so emit goodbye before running.
+            if (alias.action in setOf("MUTE_DEAFEN", "MATRIX_SHUTDOWN")) {
+                val replyText = MatrixResponseController.formatDirectOutcome(
+                    alias.action, alias.baseParams, ActionResult(true, null, null), spokenOverride
+                )
+                val msg = ChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    text = replyText,
+                    sender = ChatMessage.Sender.AGENT,
+                    modelBadge = "skill"
+                )
+                conversationRepository.insertMessage(sessionId, msg)
+                memoryManager.storeMessage(msg, sessionId)
+                _agentState.value = AgentState.Speaking(replyText)
+                responseController.speakFinal(turnId, replyText)
+                actionSequenceExecutor.dispatch(alias.action, alias.baseParams, context)
+                planManager.updatePlanStatus(PlanStatus.COMPLETED)
+                return
+            }
+
+            executeSingleDirectStep(
+                validated = validated,
+                action = alias.action,
+                fallbackAck = spokenOverride,
+                context = context,
+                sessionId = sessionId,
+                turnId = turnId
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             _agentState.value = AgentState.Error("Alias execution failed: ${e.localizedMessage}")
         }
+    }
+
+    private suspend fun executeSingleDirectStep(
+        validated: Plan,
+        action: String,
+        fallbackAck: String?,
+        context: Context,
+        sessionId: String,
+        turnId: Long
+    ) {
+        planManager.updatePlanStatus(PlanStatus.RUNNING)
+        val current = planManager.currentPlan.value ?: return
+        val step = current.steps.firstOrNull() ?: return
+        planManager.updateStepStatus(step.stepId, StepStatus.RUNNING)
+        _agentState.value = AgentState.ExecutingPlan(step.description)
+
+        val resolvedParams = actionSequenceExecutor.resolveParameters(step.params, emptyList())
+        val actionResult = try {
+            val raw = actionSequenceExecutor.dispatch(step.action, resolvedParams, context)
+            resolveNeedsInput(raw, step.action, resolvedParams, context, sessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ActionResult(false, null, e.localizedMessage ?: "Unknown execution error")
+        }
+
+        val canonicalActionName = actionDispatcher.canonicalActionName(step.action, resolvedParams)
+        runCatching {
+            memoryManager.logTaskExecution(
+                stepId = step.stepId,
+                planId = current.planId,
+                description = ExecutionHistoryPrivacy.sanitizeDescription(canonicalActionName, step.description),
+                actionType = step.action,
+                params = ExecutionHistoryPrivacy.sanitizeParams(canonicalActionName, resolvedParams),
+                success = actionResult.success,
+                resultData = actionResult.data?.let(com.opendroid.ai.core.crash.CrashLogRedactor::redact),
+                errorMessage = actionResult.error?.let(com.opendroid.ai.core.crash.CrashLogRedactor::redact)
+            )
+        }
+
+        when {
+            actionResult.success -> {
+                lastExecutedActionsBySession[sessionId] = LastExecutedAction(
+                    step.action,
+                    PlanPrivacy.redactParams(step.action, resolvedParams)
+                )
+                planManager.updateStepStatus(step.stepId, StepStatus.COMPLETED, result = completedStepResult(actionResult))
+                planManager.updatePlanStatus(PlanStatus.COMPLETED)
+            }
+            actionResult is ActionResult.PendingUserAction -> {
+                planManager.updateStepStatus(step.stepId, StepStatus.COMPLETED, result = actionResult.message)
+                planManager.updatePlanStatus(PlanStatus.COMPLETED)
+            }
+            actionResult is ActionResult.Declined -> {
+                planManager.updateStepStatus(step.stepId, StepStatus.FAILED, error = actionResult.message)
+                planManager.cancelPlan(current.planId)
+            }
+            else -> {
+                planManager.updateStepStatus(
+                    step.stepId,
+                    StepStatus.FAILED,
+                    error = actionResult.error ?: "Action execution failed."
+                )
+                planManager.updatePlanStatus(PlanStatus.FAILED)
+            }
+        }
+
+        val replyText = MatrixResponseController.formatDirectOutcome(
+            action = action,
+            params = resolvedParams,
+            result = actionResult,
+            fallbackAck = fallbackAck
+        )
+        speakAndSaveMessage(replyText, sessionId, speak = true, turnId = turnId)
     }
 
     override fun dismissChatError() {
@@ -922,19 +1082,23 @@ class AgentLoop @Inject constructor(
         val runId = UUID.randomUUID().toString()
         val requestId = userMsg.id
         try {
-            val providers = llmProviderFactory.getPlanningProviders(emptyList())
-                .ifEmpty { listOf(llmProviderFactory.getActiveProvider()) }
+            val providers = llmProviderFactory.getAutonomousProviders()
             val relevantContext = memoryManager.getRelevantContext(userMsg.text)
             val autoModeLabel = settingsRepository.llmConfig.first().approvalSettings().mode.name
 
             val systemPrompt = """
-                You are Matrix (also called Mat), Sir's autonomous Android AI assistant inside Mobile Matrix.
-                PERSONA: Always address the user respectfully as "Sir" (e.g., "Yes, Sir.", "OK, Sir.", "Right away, Sir.").
+                You are Matrix One (Matrix / Mat), built by Sangramjeet Ghosh, Absolute Creator and Supervisor of Matrix One.
+                ${com.opendroid.ai.core.llm.prompts.SystemPrompts.JARVIS_PERSONA_RULE}
+                ${com.opendroid.ai.core.llm.prompts.SystemPrompts.USER_BIO_DATA}
                 Keep answers crisp, confident, and natural for spoken delivery.
 
                 You can control this Android device: open apps, set alarms, toggle WiFi/Bluetooth/flashlight, send messages, make calls, search the web, and more.
 
                 Never dump raw error messages or technical details. If something goes wrong, explain it simply and suggest the next step.
+
+                CRITICAL HONESTY & VOICE RULES:
+                - This path is conversational/informational only: it CANNOT execute phone actions. NEVER pretend to execute an action or say "Right away, taking a screenshot" / "Opening that now" / "Calling now".
+                - If the user's transcribed words look garbled, noisy, or unintelligible (e.g., nonsensical phonetic fragments), ask politely in one short sentence to repeat rather than guessing what action they meant.
 
                 Plan auto-approval mode is currently: $autoModeLabel (OFF = every plan needs manual approval, AUTO = allowlisted plans run automatically, YOLO = plans run automatically except destructive actions, which still need confirmation). You cannot change this mode; the user changes it in Settings or via the chat mode chip.
 
@@ -958,6 +1122,7 @@ class AgentLoop @Inject constructor(
             }
 
             val replyId = UUID.randomUUID().toString()
+            val llmStartMs = System.currentTimeMillis()
             var currentReplyText = ""
             var inserted = false
             var usedProviderName = providers.first().name
@@ -965,6 +1130,7 @@ class AgentLoop @Inject constructor(
 
             for (candidate in providers) {
                 usedProviderName = candidate.name
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log("AgentLoop", "Trying provider=$usedProviderName for simple query")
                 val replyMsg = ChatMessage(
                     id = replyId,
                     text = currentReplyText,
@@ -987,6 +1153,7 @@ class AgentLoop @Inject constructor(
                         inserted = true
                     }
                     lastStreamError = null
+                    com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log("AgentLoop", "Reply OK via $usedProviderName (${currentReplyText.length} chars)")
                     break
                 } catch (streamError: CancellationException) {
                     if (inserted && currentReplyText.isNotBlank()) {
@@ -1000,6 +1167,14 @@ class AgentLoop @Inject constructor(
                     throw streamError
                 } catch (streamError: LLMException) {
                     lastStreamError = streamError
+                    com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log("AgentLoop", "Provider $usedProviderName failed: ${streamError.error} - ${streamError.message}", isError = true)
+                    if (streamError.error == com.opendroid.ai.core.llm.error.LLMError.RateLimited ||
+                        streamError.error == com.opendroid.ai.core.llm.error.LLMError.QuotaExhausted ||
+                        streamError.error == com.opendroid.ai.core.llm.error.LLMError.AuthInvalid ||
+                        streamError.error == com.opendroid.ai.core.llm.error.LLMError.AuthMissing
+                    ) {
+                        llmProviderFactory.markRateLimited(candidate.name)
+                    }
                     // Only fail over automatically if nothing was streamed yet to avoid splicing replies
                     if (inserted && currentReplyText.isNotBlank()) break
                 }
@@ -1059,8 +1234,13 @@ class AgentLoop @Inject constructor(
             conversationRepository.insertMessage(sessionId, finalReplyMsg)
             memoryManager.storeMessage(finalReplyMsg, sessionId)
             _chatError.value = null
+            val llmElapsedMs = System.currentTimeMillis() - llmStartMs
+            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(
+                "Reply",
+                "input=\"${userMsg.text.take(80)}\" | provider=$usedProviderName | latency=${llmElapsedMs}ms | reply=\"${finalReplyMsg.text.take(140)}\""
+            )
             _agentState.value = AgentState.Speaking(finalReplyMsg.text)
-            onSpeakCallback?.invoke(finalReplyMsg.text)
+            responseController.speakFinal(responseController.currentTurnId(), finalReplyMsg.text)
         } catch (e: CancellationException) {
             throw e
         } catch (e: LLMException) {
@@ -1079,101 +1259,133 @@ class AgentLoop @Inject constructor(
 
     private suspend fun generatePlan(userMsg: ChatMessage, context: Context, sessionId: String) {
         try {
-            val provider = llmProviderFactory.getActiveProvider()
+            val providers = llmProviderFactory.getAutonomousProviders()
             val relevantContext = memoryManager.getRelevantContext(userMsg.text)
-            val isOnDevice = ProviderCatalog.isOnDevice(provider.name)
-
             val config = settingsRepository.llmConfig.first()
-            val maxTokensForPlan = if (isOnDevice) {
-                PromptBudget.planOutputTokens(
-                    OnDeviceModelRegistry.contextWindowFor(config.selectedModelFor(provider.name))
-                )
-            } else {
-                1500
-            }
-            val plan = if (config.multiAgentModeEnabled && !isOnDevice) {
-                kotlinx.coroutines.coroutineScope {
-                    val plannerDeferred = async(Dispatchers.Default) {
-                        provider.complete(
+
+            var plan: Plan? = null
+            var lastPlanError: LLMException? = null
+            for (provider in providers) {
+                val isOnDevice = ProviderCatalog.isOnDevice(provider.name)
+                val maxTokensForPlan = if (isOnDevice) {
+                    PromptBudget.planOutputTokens(
+                        OnDeviceModelRegistry.contextWindowFor(config.selectedModelFor(provider.name))
+                    )
+                } else {
+                    1500
+                }
+                try {
+                    plan = if (config.multiAgentModeEnabled && !isOnDevice) {
+                        kotlinx.coroutines.coroutineScope {
+                            val plannerDeferred = async(Dispatchers.Default) {
+                                provider.complete(
+                                    buildPlanningRequest(
+                                        userMsg = userMsg,
+                                        relevantContext = relevantContext,
+                                        isOnDevice = isOnDevice,
+                                        temperature = 0.2f,
+                                        maxTokens = 1500
+                                    )
+                                )
+                            }
+
+                            val criticDeferred = async(Dispatchers.Default) {
+                                provider.complete(
+                                    LLMRequest(
+                                        systemPrompt = PlanningPrompts.CRITIC_SYSTEM_PROMPT,
+                                        messages = listOf(userMsg),
+                                        temperature = 0.2f,
+                                        maxTokens = 1000,
+                                        responseFormat = ResponseFormat.TEXT
+                                    )
+                                )
+                            }
+
+                            val plannerResponse = plannerDeferred.await()
+                            val criticResponse = criticDeferred.await()
+
+                            reportLocalPlanningLatency(plannerResponse)
+                            reportLocalPlanningLatency(criticResponse)
+
+                            val mergePrompt = """
+                                ${PlanningPrompts.MERGE_SYSTEM_PROMPT}
+                                
+                                User Goal: ${userMsg.text}
+                                Initial Plan: ${plannerResponse.content}
+                                Critic Safety & Edge Case Report: ${criticResponse.content}
+                            """.trimIndent()
+
+                            val mergeResponse = provider.complete(
+                                LLMRequest(
+                                    systemPrompt = mergePrompt,
+                                    messages = listOf(
+                                        ChatMessage(
+                                            id = UUID.randomUUID().toString(),
+                                            text = "Merge the plan and critique into the final JSON plan.",
+                                            sender = ChatMessage.Sender.USER,
+                                            imageBase64 = userMsg.imageBase64
+                                        )
+                                    ),
+                                    temperature = 0.1f,
+                                    maxTokens = 1500,
+                                    responseFormat = ResponseFormat.JSON
+                                )
+                            )
+                            reportLocalPlanningLatency(mergeResponse)
+
+                            parsePlanFromLlmResponse(mergeResponse.content, userMsg.text)
+                        }
+                    } else {
+                        val response = provider.complete(
                             buildPlanningRequest(
                                 userMsg = userMsg,
                                 relevantContext = relevantContext,
                                 isOnDevice = isOnDevice,
-                                temperature = 0.2f,
-                                maxTokens = 1500
+                                temperature = 0.1f,
+                                maxTokens = maxTokensForPlan
                             )
                         )
+                        reportLocalPlanningLatency(response)
+                        parsePlanFromLlmResponse(response.content, userMsg.text)
                     }
-
-                    val criticDeferred = async(Dispatchers.Default) {
-                        provider.complete(
-                            LLMRequest(
-                                systemPrompt = PlanningPrompts.CRITIC_SYSTEM_PROMPT,
-                                messages = listOf(userMsg),
-                                temperature = 0.2f,
-                                maxTokens = 1000,
-                                responseFormat = ResponseFormat.TEXT
-                            )
-                        )
+                    lastPlanError = null
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: LLMException) {
+                    lastPlanError = e
+                    if (e.error == com.opendroid.ai.core.llm.error.LLMError.RateLimited ||
+                        e.error == com.opendroid.ai.core.llm.error.LLMError.QuotaExhausted ||
+                        e.error == com.opendroid.ai.core.llm.error.LLMError.AuthInvalid ||
+                        e.error == com.opendroid.ai.core.llm.error.LLMError.AuthMissing
+                    ) {
+                        llmProviderFactory.markRateLimited(provider.name)
                     }
-
-                    val plannerResponse = plannerDeferred.await()
-                    val criticResponse = criticDeferred.await()
-
-                    reportLocalPlanningLatency(plannerResponse)
-                    reportLocalPlanningLatency(criticResponse)
-
-                    val mergePrompt = """
-                        ${PlanningPrompts.MERGE_SYSTEM_PROMPT}
-                        
-                        User Goal: ${userMsg.text}
-                        Initial Plan: ${plannerResponse.content}
-                        Critic Safety & Edge Case Report: ${criticResponse.content}
-                    """.trimIndent()
-
-                    val mergeResponse = provider.complete(
-                        LLMRequest(
-                            systemPrompt = mergePrompt,
-                            messages = listOf(
-                                ChatMessage(
-                                    id = UUID.randomUUID().toString(),
-                                    text = "Merge the plan and critique into the final JSON plan.",
-                                    sender = ChatMessage.Sender.USER,
-                                    imageBase64 = userMsg.imageBase64
-                                )
-                            ),
-                            temperature = 0.1f,
-                            maxTokens = 1500,
-                            responseFormat = ResponseFormat.JSON
-                        )
-                    )
-                    reportLocalPlanningLatency(mergeResponse)
-
-                    parsePlanFromLlmResponse(mergeResponse.content, userMsg.text)
                 }
-            } else {
-                val response = provider.complete(
-                    buildPlanningRequest(
-                        userMsg = userMsg,
-                        relevantContext = relevantContext,
-                        isOnDevice = isOnDevice,
-                        temperature = 0.1f,
-                        maxTokens = maxTokensForPlan
-                    )
-                )
-                reportLocalPlanningLatency(response)
-                parsePlanFromLlmResponse(response.content, userMsg.text)
             }
+
+            val resolvedPlan = plan ?: throw (lastPlanError ?: com.opendroid.ai.core.llm.error.LLMErrorMapper.malformed(
+                providers.firstOrNull()?.name ?: "Matrix",
+                ""
+            ))
 
             // The validated copy is what runs, so it is what gets approved and shown:
             // validation can add steps the model's own goal and count don't mention.
-            val validated = planManager.startNewPlan(plan, context, PlanStatus.PROPOSED)
+            val validated = planManager.startNewPlan(resolvedPlan, context, PlanStatus.PROPOSED)
             // Re-read after LLM work: user may have flipped mode or revoked grants
             // while planning was in flight; stale pre-LLM config must not auto-run.
             val liveConfig = settingsRepository.llmConfig.first()
             val approval = liveConfig.approvalSettings()
-            if (AutoApprovalPolicy.shouldAutoApprove(approval.mode, approval.grantedActions, validated, userMsg.text)) {
-                recordAutoApprovedTrace(validated, approval.mode, sessionId)
+            if (AutoApprovalPolicy.shouldExecuteAutonomously(
+                    explicitMode = liveConfig.autoMode,
+                    legacyAutoConfirm = liveConfig.autoConfirmPlans,
+                    explicitGrantedActions = liveConfig.grantedActions?.keys,
+                    plan = validated,
+                    userText = userMsg.text
+                )
+            ) {
+                val effectiveMode = liveConfig.autoMode ?: AutoMode.AUTO
+                recordAutoApprovedTrace(validated, effectiveMode, sessionId)
                 executePlanLoop(validated, context, sessionId, autoApproved = true)
             } else {
                 proposePlan(validated, sessionId)
@@ -1197,7 +1409,7 @@ class AgentLoop @Inject constructor(
     private suspend fun reportLocalPlanningLatency(response: LLMResponse) {
         val result = llmProviderFactory.recordPlanningLatency(response)
         if (result?.status == LatencyBudgetStatus.EXCEEDED && result.message != null) {
-            onSpeakCallback?.invoke(result.message)
+            responseController.speakPrompt(responseController.currentTurnId(), result.message)
         }
     }
 
@@ -1292,7 +1504,12 @@ class AgentLoop @Inject constructor(
             val sessionId = (_proposedPlanSessionId.value ?: conversationRepository.ensureCurrentSessionId())
                 .also { _activeTaskSessionId.value = it }
             _proposedPlanSessionId.value = null
-            executePlanLoop(plan, context, sessionId)
+            val turnId = responseController.beginTurn()
+            try {
+                executePlanLoop(plan, context, sessionId)
+            } finally {
+                onTurnFinishedCallback?.invoke(responseController.hasSpokenFinal(turnId))
+            }
         }
     }
 
@@ -1337,13 +1554,17 @@ class AgentLoop @Inject constructor(
      * read, not suspending, so this capture is safe to do here.
      */
     override fun cancelCurrentTask() {
-        onStopSpeakingCallback?.invoke()
+        responseController.cancelCurrentTurn()
         val jobToCancel = currentJob
         currentJob = null
         waitingSessionId = null
         _proposedPlanSessionId.value = null
         _agentState.value = AgentState.Idle
-        jobToCancel?.cancel() ?: return
+        if (jobToCancel == null) {
+            onTurnFinishedCallback?.invoke(false)
+            return
+        }
+        jobToCancel.cancel()
         val planIdToCancel = planManager.currentPlan.value?.planId
         scope.launch {
             // Wait for the cancelled job to actually finish unwinding before marking
@@ -1433,11 +1654,18 @@ class AgentLoop @Inject constructor(
         _agentState.value = AgentState.PlanProposed(plan)
     }
 
-    private suspend fun executePlanLoop(plan: Plan, context: Context, sessionId: String, autoApproved: Boolean = false) {
+    private suspend fun executePlanLoop(
+        plan: Plan,
+        context: Context,
+        sessionId: String,
+        autoApproved: Boolean = false,
+        suppressSuccessSpeech: Boolean = false
+    ) {
         planManager.updatePlanStatus(PlanStatus.RUNNING)
         var currentPlanState = planManager.currentPlan.value ?: return
         // A terminal plan refuses RUNNING. Falling through would report it COMPLETED.
         if (currentPlanState.status != PlanStatus.RUNNING) return
+        var pendingActionHandled = false
 
         while (true) {
             // Cooperative cancellation checkpoint: ensures a cancelCurrentTask() call
@@ -1459,7 +1687,12 @@ class AgentLoop @Inject constructor(
                     planManager.updatePlanStatus(PlanStatus.COMPLETED)
                     // Successful completion supersedes any error card still showing.
                     _chatError.value = null
-                    speakAndSaveSummary(currentPlanState, true, sessionId)
+                    speakAndSaveSummary(
+                        currentPlanState,
+                        true,
+                        sessionId,
+                        speak = !suppressSuccessSpeech && !pendingActionHandled
+                    )
                 }
                 break
             }
@@ -1533,6 +1766,7 @@ class AgentLoop @Inject constructor(
                 // tap). Nothing failed, so no fallback and no failure replan - surface the
                 // hand-off in chat and speech, record it as the step result, and let the
                 // normal re-evaluation path decide what remains.
+                pendingActionHandled = true
                 handlePendingUserAction(actionResult, sessionId)
                 planManager.updateStepStatus(
                     stepToExecute.stepId,
@@ -1601,13 +1835,13 @@ class AgentLoop @Inject constructor(
                 }
 
                 if (replan.speech.isNotEmpty()) {
-                    onSpeakCallback?.invoke(replan.speech)
+                    responseController.speakFinal(responseController.currentTurnId(), replan.speech)
                 }
 
                 when (replan.decision.uppercase()) {
                     "ABANDON" -> {
                         planManager.updatePlanStatus(PlanStatus.FAILED)
-                        speakAndSaveSummary(currentPlanState, false, sessionId)
+                        speakAndSaveSummary(currentPlanState, false, sessionId, speak = replan.speech.isEmpty())
                         return
                     }
                     "MODIFY" -> {
@@ -1626,7 +1860,7 @@ class AgentLoop @Inject constructor(
                     }
                     else -> {
                         planManager.updatePlanStatus(PlanStatus.FAILED)
-                        speakAndSaveSummary(currentPlanState, false, sessionId)
+                        speakAndSaveSummary(currentPlanState, false, sessionId, speak = replan.speech.isEmpty())
                         return
                     }
                 }
@@ -1706,15 +1940,15 @@ class AgentLoop @Inject constructor(
                 return
             }
 
-            // Speak post-step evaluation speech if any
+            // Speak post-step evaluation speech if any (authorized once per turn)
             if (reEval.speech.isNotEmpty()) {
-                onSpeakCallback?.invoke(reEval.speech)
+                responseController.speakFinal(responseController.currentTurnId(), reEval.speech)
             }
 
             when (PlanContinuation.afterReEvaluation(reEval.decision)) {
                 PlanContinuation.Abandon -> {
                     planManager.updatePlanStatus(PlanStatus.FAILED)
-                    speakAndSaveSummary(currentPlanState, false, sessionId)
+                    speakAndSaveSummary(currentPlanState, false, sessionId, speak = reEval.speech.isEmpty())
                     return
                 }
                 PlanContinuation.Modify -> {
@@ -1904,7 +2138,7 @@ class AgentLoop @Inject constructor(
         _pendingContactPickerMessageId.value = picker.messageId
         val reply = try {
             conversationRepository.insertMessage(sessionId, pickerMsg)
-            onSpeakCallback?.invoke(pickerResult.question)
+            responseController.speakPrompt(responseController.currentTurnId(), pickerResult.question)
 
             // Wait for user response
             awaitUserReply(sessionId)
@@ -2013,7 +2247,7 @@ class AgentLoop @Inject constructor(
             modelBadge = "System"
         )
         conversationRepository.insertMessage(sessionId, promptMsg)
-        onSpeakCallback?.invoke(needsInput.question)
+        responseController.speakPrompt(responseController.currentTurnId(), needsInput.question)
 
         val answer = awaitUserResponse(sessionId).trim()
         if (answer.isEmpty()) {
@@ -2056,7 +2290,7 @@ class AgentLoop @Inject constructor(
             modelBadge = "System"
         )
         conversationRepository.insertMessage(sessionId, pendingMsg)
-        onSpeakCallback?.invoke(pending.message)
+        responseController.speakFinal(responseController.currentTurnId(), pending.message)
     }
 
     /**
@@ -2076,14 +2310,17 @@ class AgentLoop @Inject constructor(
         )
         conversationRepository.insertMessage(sessionId, traceMsg)
         memoryManager.storeMessage(traceMsg, sessionId)
-        onSpeakCallback?.invoke("Running: ${plan.goal}")
+        if (plan.steps.size > 1) {
+            responseController.speakPrompt(responseController.currentTurnId(), "Running: ${plan.goal}")
+        }
     }
 
     private suspend fun speakAndSaveSummary(
         plan: Plan,
         isSuccess: Boolean,
         sessionId: String,
-        preferredError: String? = null
+        preferredError: String? = null,
+        speak: Boolean = true
     ) {
         val summaryText = if (isSuccess) {
             // Build a natural, human-sounding summary from step results
@@ -2116,10 +2353,15 @@ class AgentLoop @Inject constructor(
             userFacingError ?: humanizeFailure(plan.goal)
         }
 
-        speakAndSaveMessage(summaryText, sessionId)
+        speakAndSaveMessage(summaryText, sessionId, speak = speak)
     }
 
-    private suspend fun speakAndSaveMessage(summaryText: String, sessionId: String) {
+    private suspend fun speakAndSaveMessage(
+        summaryText: String,
+        sessionId: String,
+        speak: Boolean = true,
+        turnId: Long = responseController.currentTurnId()
+    ) {
         val assistantMsg = ChatMessage(
             id = UUID.randomUUID().toString(),
             text = summaryText,
@@ -2129,8 +2371,15 @@ class AgentLoop @Inject constructor(
         memoryManager.storeMessage(assistantMsg, sessionId)
         conversationRepository.insertMessage(sessionId, assistantMsg)
 
-        _agentState.value = AgentState.Speaking(summaryText)
-        onSpeakCallback?.invoke(summaryText)
+        if (speak) {
+            if (responseController.speakFinal(turnId, summaryText)) {
+                _agentState.value = AgentState.Speaking(summaryText)
+            } else {
+                _agentState.value = AgentState.Idle
+            }
+        } else {
+            _agentState.value = AgentState.Idle
+        }
     }
 
     private fun formatStreamedReply(text: String): String {

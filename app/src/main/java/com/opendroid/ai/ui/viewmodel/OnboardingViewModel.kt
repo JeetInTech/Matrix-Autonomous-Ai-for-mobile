@@ -88,13 +88,18 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
-    /** Marks onboarding complete and invokes [onCompleted] regardless of the settings write. */
+    /** Marks onboarding complete and ensures built-in creator profile is stored. */
     fun completeOnboarding(onCompleted: () -> Unit) {
         viewModelScope.launch {
-            // A failed flag write only means the user sees onboarding again; the profile they
-            // just entered is already stored, so it is not worth blocking them here.
-            runCatching { withContext(Dispatchers.IO) { appSettingsStore.setOnboardingCompleted(true) } }
-                .onFailure { throwable -> Log.e(TAG, "Onboarding-completed flag write failed", throwable) }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val existing = (userProfileStore.read() as? ProfileStoreResult.Success)?.value
+                    if (existing == null || existing.name.isBlank()) {
+                        userProfileStore.write(UserProfile(name = "Sangramjeet Ghosh", dateOfBirth = ""))
+                    }
+                    appSettingsStore.setOnboardingCompleted(true)
+                }
+            }.onFailure { throwable -> Log.e(TAG, "Onboarding-completed write failed", throwable) }
             onCompleted()
         }
     }

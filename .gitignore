@@ -13,6 +13,7 @@ _ref_opendroid/
 /app/build
 build/
 .kotlin/
+/.idea/
 *.apk
 *.aab
 /captures
@@ -39,3 +40,6 @@ google-services.json
 # Local AI assistant guidance — not tracked
 CLAUDE.md
 docs/superpowers/
+# Large bundled offline voice/LLM binaries (~350MB+) stay out of git pushes
+app/src/main/assets/models/
+matrix_live_session.log

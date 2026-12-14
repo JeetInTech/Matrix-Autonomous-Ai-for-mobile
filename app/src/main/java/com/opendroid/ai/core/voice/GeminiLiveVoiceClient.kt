@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +30,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -65,7 +68,7 @@ class GeminiLiveVoiceClient @Inject constructor(
         const val DEFAULT_LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025"
 
         internal fun buildSetupMessage(model: String = DEFAULT_LIVE_MODEL): String {
-            val actionNames = ActionSchema.ALL_ACTIONS.joinToString(", ") { it.name }
+            val actionNames = ActionSchema.ALL_ACTIONS.filter { it.name !in ActionSchema.DISABLED_MATRIX_ACTIONS }.joinToString(", ") { it.name }
             val setup = JSONObject().apply {
                 put("model", model)
                 put("generationConfig", JSONObject().apply {
@@ -82,8 +85,9 @@ class GeminiLiveVoiceClient @Inject constructor(
                     put("parts", JSONArray().put(JSONObject().apply {
                         put(
                             "text",
-                            "You are Matrix (short name: Mat), the user's autonomous Android AI assistant. " +
-                                "PERSONA RULE: Always address the user respectfully as 'Sir' (e.g., 'Yes, Sir.', 'OK, Sir.', 'Right away, Sir.', 'Done, Sir.'). " +
+                            "You are Matrix One (Matrix / Mat), the autonomous Android AI built by Sangramjeet Ghosh (Jeet), your Absolute Creator and Supervisor. " +
+                                "${com.opendroid.ai.core.llm.prompts.SystemPrompts.USER_BIO_DATA.replace("\n", " ")} " +
+                                "${com.opendroid.ai.core.llm.prompts.SystemPrompts.JARVIS_PERSONA_RULE.replace("\n", " ")} " +
                                 "Speak fluently in English, Hindi, Bengali, or Telugu to match Sir. Keep spoken replies crisp (1-2 sentences). " +
                                 "Whenever Sir asks to control the phone, open/close apps, call/dial contacts, search the web, toggle settings, lock the phone, or set alarms/timers, " +
                                 "immediately call execute_device_action with the exact action name from [$actionNames] and JSON params. " +
@@ -130,8 +134,7 @@ class GeminiLiveVoiceClient @Inject constructor(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val wsClient = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .build()
 
     private val _state = MutableStateFlow(LiveState.IDLE)
@@ -142,11 +145,20 @@ class GeminiLiveVoiceClient @Inject constructor(
 
     private var webSocket: WebSocket? = null
     private var captureJob: Job? = null
+    private var playbackJob: Job? = null
+    private var setupTimeoutJob: Job? = null
+    private var audioQueue: Channel<ByteArray>? = null
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
     private var audioTrack: AudioTrack? = null
     private var fallbackCallback: ((String) -> Unit)? = null
     @Volatile private var setupCompleted = false
+    @Volatile private var micPausedForTts = false
+    @Volatile private var playbackEndAtMs = 0L
+
+    fun setMicPaused(paused: Boolean) {
+        micPausedForTts = paused
+    }
 
     fun isActive(): Boolean = _state.value in setOf(
         LiveState.CONNECTING,
@@ -167,32 +179,57 @@ class GeminiLiveVoiceClient @Inject constructor(
             val config = settingsRepository.llmConfig.first()
             val geminiKey = config.apiKeys["Google Gemini"].orEmpty().trim()
             if (geminiKey.isEmpty()) {
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "No Gemini key configured -> fallback", isError = true)
                 triggerFallback("Gemini API key not configured — switching to backup voice.")
                 return@launch
             }
+            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "Connecting Gemini Live WebSocket...")
 
             val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$geminiKey"
             val request = Request.Builder().url(url).build()
             webSocket = wsClient.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "WebSocket opened, sending setup")
                     webSocket.send(buildSetupMessage())
+                    setupTimeoutJob?.cancel()
+                    setupTimeoutJob = scope.launch {
+                        delay(6_000L)
+                        if (!setupCompleted && isActive()) {
+                            Log.w(TAG, "Gemini Live setupComplete timed out")
+                            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "setupComplete timeout (6s) -> fallback", isError = true)
+                            stopSessionInternal(resetToIdle = false)
+                            triggerFallback("Gemini Live connection timed out")
+                        }
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     handleServerPayload(webSocket, text)
                 }
 
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    // Gemini Live BidiGenerateContent sends JSON frames as binary WebSocket messages (0x82).
+                    handleServerPayload(webSocket, bytes.utf8())
+                }
+
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     val code = response?.code ?: 0
                     val msg = t.message ?: "HTTP $code"
                     Log.w(TAG, "Gemini Live failed: $msg")
+                    com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "WebSocket failure (code=$code): $msg", isError = true)
                     stopSessionInternal(resetToIdle = false)
                     triggerFallback("Gemini Live unavailable ($msg)")
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    val wasSetup = setupCompleted
+                    com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "WebSocket closed (code=$code, wasSetup=$wasSetup): $reason", isError = !wasSetup)
                     if (isActive()) {
-                        stopSessionInternal(resetToIdle = true)
+                        stopSessionInternal(resetToIdle = wasSetup)
+                        if (!wasSetup) {
+                            Log.w(TAG, "Gemini Live closed before setup ($code): $reason")
+                            triggerFallback("Gemini Live closed ($code)")
+                        }
                     }
                 }
             })
@@ -213,7 +250,10 @@ class GeminiLiveVoiceClient @Inject constructor(
             val json = JSONObject(raw)
             if (json.has("setupComplete")) {
                 setupCompleted = true
+                setupTimeoutJob?.cancel()
+                setupTimeoutJob = null
                 _state.value = LiveState.LISTENING
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "setupComplete received; starting audio I/O")
                 initOutputTrack()
                 startMicCapture(ws)
                 return
@@ -332,24 +372,40 @@ class GeminiLiveVoiceClient @Inject constructor(
                 INPUT_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(3200)
+            ).coerceAtLeast(4096)
 
             val record = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                // VOICE_RECOGNITION preserves crisp mic sensitivity on MIUI/Android without
+                // routing media output to the VoIP earpiece like VOICE_COMMUNICATION can.
+                val rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     INPUT_SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                     minBuf * 2
                 )
+                if (rec.state == AudioRecord.STATE_INITIALIZED) {
+                    rec
+                } else {
+                    rec.release()
+                    AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        INPUT_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf * 2
+                    )
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "AudioRecord init failed", e)
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "AudioRecord init failed: ${e.message}", isError = true)
                 triggerFallback("Microphone busy or permission denied")
                 return@launch
             }
 
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 record.release()
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "AudioRecord STATE_UNINITIALIZED", isError = true)
                 triggerFallback("Microphone initialization failed")
                 return@launch
             }
@@ -361,30 +417,56 @@ class GeminiLiveVoiceClient @Inject constructor(
             }
 
             audioRecord = record
-            val buf = ByteArray(1024)
+            val buf = ByteArray(2048)
+            var frameCount = 0
             try {
                 record.startRecording()
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "Mic recording started (src=${record.audioSource})")
                 while (isActive && setupCompleted) {
                     val read = record.read(buf, 0, buf.size)
                     if (read > 0) {
-                        val slice = if (read == buf.size) buf else buf.copyOf(read)
+                        frameCount++
+                        if (frameCount == 25) {
+                            var peak = 0
+                            for (idx in 0 until read step 2) {
+                                if (idx + 1 < read) {
+                                    val s = kotlin.math.abs((buf[idx + 1].toInt() shl 8) or (buf[idx].toInt() and 0xFF))
+                                    if (s > peak) peak = s
+                                }
+                            }
+                            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "Mic streaming live (25 frames, peak=$peak)")
+                        }
+                        val suppressForSpeaker = micPausedForTts || System.currentTimeMillis() < playbackEndAtMs + 220L
+                        val slice = if (suppressForSpeaker) {
+                            ByteArray(read)
+                        } else if (read == buf.size) {
+                            buf
+                        } else {
+                            buf.copyOf(read)
+                        }
                         ws.send(buildAudioInputChunk(slice))
                     }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Mic stream ended: ${e.message}")
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "Mic stream ended: ${e.message}", isError = true)
             }
         }
     }
 
     private fun initOutputTrack() {
+        playbackJob?.cancel()
+        audioQueue?.close()
+        val queue = Channel<ByteArray>(Channel.UNLIMITED)
+        audioQueue = queue
+
         val minBuf = AudioTrack.getMinBufferSize(
             OUTPUT_SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4800)
 
-        audioTrack = AudioTrack.Builder()
+        val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -403,16 +485,34 @@ class GeminiLiveVoiceClient @Inject constructor(
             .build().apply {
                 play()
             }
-    }
+        audioTrack = track
 
-    private fun writeAudioOutput(pcm: ByteArray) {
-        val track = audioTrack ?: return
-        runCatching {
-            track.write(pcm, 0, pcm.size)
+        playbackJob = scope.launch(Dispatchers.IO) {
+            for (pcm in queue) {
+                if (!isActive) break
+                val durationMs = (pcm.size * 1000L) / (OUTPUT_SAMPLE_RATE * 2L)
+                playbackEndAtMs = System.currentTimeMillis() + durationMs.coerceAtLeast(50L)
+                runCatching {
+                    track.write(pcm, 0, pcm.size)
+                }
+            }
         }
     }
 
+    private fun writeAudioOutput(pcm: ByteArray) {
+        val durationMs = (pcm.size * 1000L) / (OUTPUT_SAMPLE_RATE * 2L)
+        playbackEndAtMs = maxOf(playbackEndAtMs, System.currentTimeMillis()) + durationMs
+        audioQueue?.trySend(pcm)
+    }
+
     private fun flushAudioOutput() {
+        playbackEndAtMs = 0L
+        val q = audioQueue
+        if (q != null) {
+            while (q.tryReceive().isSuccess) {
+                // drain queued frames on interrupt
+            }
+        }
         val track = audioTrack ?: return
         runCatching {
             track.pause()
@@ -423,8 +523,16 @@ class GeminiLiveVoiceClient @Inject constructor(
 
     private fun stopSessionInternal(resetToIdle: Boolean) {
         setupCompleted = false
+        micPausedForTts = false
+        playbackEndAtMs = 0L
+        setupTimeoutJob?.cancel()
+        setupTimeoutJob = null
         captureJob?.cancel()
         captureJob = null
+        playbackJob?.cancel()
+        playbackJob = null
+        audioQueue?.close()
+        audioQueue = null
         runCatching { aec?.release() }
         aec = null
         runCatching {

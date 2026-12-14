@@ -586,6 +586,63 @@ class OpenDroidAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Automatically taps the Call or SIM 1 button when a dialer keypad or Dual-SIM chooser
+     * is visible after a call intent launches.
+     */
+    fun tapDialerCallButton(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try {
+            val priorityIds = listOf(
+                "dialpad_floating_action_button",
+                "floating_action_button",
+                "call_button",
+                "btn_call",
+                "call_sim1",
+                "sim1_button"
+            )
+            for (suffix in priorityIds) {
+                if (clickMatchingNode(root) { node ->
+                        val id = node.viewIdResourceName.orEmpty().lowercase()
+                        id.endsWith(suffix)
+                    }
+                ) return true
+            }
+            clickMatchingNode(root) { node ->
+                val txt = node.text?.toString()?.trim()?.lowercase().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+                val exact = setOf("call", "dial", "place call", "sim 1", "sim1")
+                txt in exact || desc in exact
+            }
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun clickMatchingNode(
+        node: AccessibilityNodeInfo,
+        predicate: (AccessibilityNodeInfo) -> Boolean
+    ): Boolean {
+        if (predicate(node)) {
+            var target: AccessibilityNodeInfo? = node
+            while (target != null) {
+                if (target.isClickable && target.isEnabled) {
+                    return target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+                target = target.parent
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            if (clickMatchingNode(child, predicate)) {
+                child.recycle()
+                return true
+            }
+            child.recycle()
+        }
+        return false
+    }
+
     companion object {
         @Volatile
         private var instance: OpenDroidAccessibilityService? = null

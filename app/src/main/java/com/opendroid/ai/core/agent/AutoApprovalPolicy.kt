@@ -55,4 +55,73 @@ object AutoApprovalPolicy {
     /** Only known, non-neverAutoApprove actions may ever be granted. */
     fun isGrantable(actionName: String): Boolean =
         ActionSchema.ALL_ACTIONS.any { it.name == actionName } && !ActionSchema.isNeverAutoApprove(actionName)
+
+    /**
+     * Sensitive or externally consequential actions that still ask for explicit confirmation
+     * in default autonomous mode unless the user explicitly enables YOLO.
+     */
+    val SENSITIVE_APPROVAL_ACTIONS: Set<String> = setOf(
+        "WRITE_FILE", "COPY_FILE", "MOVE_FILE", "SAVE_SENSITIVE_INFO",
+        "CREATE_MACRO", "SCHEDULE_MACRO", "RUN_ROUTINE", "APPROVE_ROUTINE",
+        "AUTO_REPLY_TOGGLE"
+    )
+
+    /**
+     * Safe, reversible, explicitly requested mobile capabilities allowed to execute
+     * autonomously by default (without nagging "Say approve to run").
+     * Includes explicit CALL / SMS / WhatsApp / Telegram when directly asked by the owner,
+     * while conditional background triggers still require confirmation.
+     */
+    val AUTONOMOUS_DEFAULT_GRANTS: Set<String> = com.opendroid.ai.data.models.AutoMode.DEFAULT_GRANTS + setOf(
+        "OPEN_APP", "CLOSE_APP", "GO_BACK", "GO_HOME", "SWITCH_APP", "GET_ACTIVE_APP",
+        "LOCK_SCREEN", "TAKE_SCREENSHOT",
+        "TOGGLE_WIFI", "TOGGLE_BLUETOOTH", "TOGGLE_MOBILE_DATA", "TOGGLE_HOTSPOT",
+        "TOGGLE_AUTO_BRIGHTNESS",
+        "MAKE_CALL", "ANSWER_INCOMING_CALL", "END_ACTIVE_CALL",
+        "SEND_SMS", "SEND_WHATSAPP", "SEND_WHATSAPP_GROUP", "SEND_TELEGRAM", "OPEN_TELEGRAM",
+        "SET_ALARM", "SET_TIMER",
+        "CREATE_CALENDAR_EVENT", "SET_REMINDER", "CREATE_TASK",
+        "LIST_CALENDAR_TODAY", "LIST_CALENDAR_WEEK",
+        "ADD_NOTE", "READ_NOTES", "READ_AND_REMEMBER_SCREEN",
+        "RECALL_MEMORY", "QUERY_KNOWLEDGE_GRAPH", "UPDATE_PREFERENCE", "FORGET_MEMORY",
+        "PLAY_MUSIC", "PAUSE_MUSIC", "RESUME_MUSIC", "NEXT_TRACK", "PREV_TRACK",
+        "SET_VOLUME_MUSIC", "PLAY_YOUTUBE",
+        "GET_DIRECTIONS", "CHECK_TRAFFIC", "CHECK_FLIGHT", "TRACK_DELIVERY",
+        "OPEN_BROWSER", "OPEN_URL", "CHECK_APP", "CHECK_HARDWARE", "CHECK_PERMISSION",
+        "DISPLAY_INFO", "ASK_USER", "VERIFY_CONTACT", "READ_NOTIFICATIONS"
+    )
+
+    /**
+     * Default autonomous-execution decision for AgentLoop:
+     * - Explicit AutoMode.OFF: always ask approval for LLM-planned actions.
+     * - Explicit AutoMode.YOLO or legacy autoConfirmPlans: always execute.
+     * - Explicit AutoMode.AUTO or unset (null): execute all ordinary reversible actions in
+     *   [AUTONOMOUS_DEFAULT_GRANTS] automatically; still require approval for sensitive sends,
+     *   writes, payments, deletes, and neverAutoApprove actions.
+     */
+    fun shouldExecuteAutonomously(
+        explicitMode: AutoMode?,
+        legacyAutoConfirm: Boolean,
+        explicitGrantedActions: Set<String>?,
+        plan: Plan,
+        userText: String = ""
+    ): Boolean {
+        val effectiveMode = when {
+            explicitMode != null -> explicitMode
+            legacyAutoConfirm -> AutoMode.YOLO
+            else -> AutoMode.AUTO
+        }
+        if (effectiveMode == AutoMode.OFF) return false
+        if (effectiveMode == AutoMode.YOLO) return true
+
+        val effectiveGrants = explicitGrantedActions ?: AUTONOMOUS_DEFAULT_GRANTS
+        val allSteps = plan.steps.flatMap { step ->
+            listOfNotNull(step.action.takeIf { it.isNotBlank() }, step.fallback.takeIf { it.isNotBlank() })
+        }
+        val allowSet = effectiveGrants + if (explicitGrantedActions == null) emptySet() else AUTONOMOUS_DEFAULT_GRANTS.filter {
+            it !in SENSITIVE_APPROVAL_ACTIONS && !ActionSchema.isNeverAutoApprove(it)
+        }
+        val permitted = allSteps.none { ActionSchema.isNeverAutoApprove(it) || it !in allowSet }
+        return permitted && !(IntentClassifier.hasConditionalMarker(userText) && actsBeforeChecking(plan.steps))
+    }
 }

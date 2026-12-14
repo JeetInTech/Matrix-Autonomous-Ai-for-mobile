@@ -31,27 +31,84 @@ class InformationActions @Inject constructor() {
         override val name: String = "WEB_SEARCH"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             val query = params["query"] ?: return ActionResult(false, null, "query parameter is missing")
+            val forceBrowser = params["openBrowser"]?.equals("true", ignoreCase = true) == true
+            if (!forceBrowser) {
+                val spoken = fetchInstantWebSummary(query)
+                if (!spoken.isNullOrBlank()) {
+                    return ActionResult(true, spoken, null)
+                }
+            }
             return try {
                 val encQuery = URLEncoder.encode(query, "UTF-8")
                 val intent = Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=$encQuery".toUri()).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                ActionResult(true, "Here's what I found for '$query'!", null)
+                ActionResult(true, "Opened Google search for '$query', Sir.", null)
             } catch (e: Exception) {
                 Log.e("WebSearch", "Search failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't search right now. Try again?")
             }
+        }
+
+        private fun fetchInstantWebSummary(query: String): String? {
+            // 1. DuckDuckGo Instant Answer API (concise, free JSON)
+            try {
+                val url = java.net.URL("https://api.duckduckgo.com/?q=${URLEncoder.encode(query, "UTF-8")}&format=json&no_html=1&skip_disambig=1")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    setRequestProperty("User-Agent", "MatrixOne/1.0")
+                }
+                if (conn.responseCode in 200..299) {
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = org.json.JSONObject(raw)
+                    val answer = json.optString("Answer", "").trim()
+                    val abstractText = json.optString("AbstractText", "").trim()
+                    val picked = when {
+                        answer.isNotEmpty() -> answer
+                        abstractText.isNotEmpty() -> trimToTwoSentences(abstractText)
+                        else -> ""
+                    }
+                    if (picked.isNotEmpty()) return picked
+                }
+            } catch (_: Exception) {}
+
+            // 2. Wikipedia quick summary fallback for factual topics
+            try {
+                val topicSlug = query.trim().replace(Regex("\\s+"), "_")
+                val url = java.net.URL("https://en.wikipedia.org/api/rest_v1/page/summary/${URLEncoder.encode(topicSlug, "UTF-8")}")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 2500
+                    readTimeout = 2500
+                    setRequestProperty("User-Agent", "MatrixOne/1.0")
+                }
+                if (conn.responseCode in 200..299) {
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val extract = org.json.JSONObject(raw).optString("extract", "").trim()
+                    if (extract.isNotEmpty()) return trimToTwoSentences(extract)
+                }
+            } catch (_: Exception) {}
+            return null
+        }
+
+        private fun trimToTwoSentences(text: String): String {
+            val clean = text.replace(Regex("\\s+"), " ").trim()
+            val sentences = clean.split(Regex("(?<=[.!?])\\s+"))
+            val joined = sentences.take(2).joinToString(" ")
+            return if (joined.length <= 280) joined else joined.take(277).trimEnd() + "..."
         }
     }
 
     private class GetWeatherAction : Action {
         override val name: String = "GET_WEATHER"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            var location = params["location"]
+            var location = params["location"]?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("current location", ignoreCase = true) && !it.equals("my location", ignoreCase = true) }
+            val openBrowser = params["openBrowser"]?.equals("true", ignoreCase = true) == true
 
-            // If no location provided or it's a generic placeholder, try to resolve from device
-            if (location == null || location == "current location" || location.isBlank()) {
+            // Try device GPS/Network location when permitted
+            if (location == null) {
                 try {
                     val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
                     val hasLocationPermission = context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
@@ -62,7 +119,6 @@ class InformationActions @Inject constructor() {
                             ?: locationManager.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
 
                         if (lastLocation != null) {
-                            // Reverse geocode to city name
                             try {
                                 val geocoder = android.location.Geocoder(context, java.util.Locale.getDefault())
                                 @Suppress("DEPRECATION")
@@ -70,8 +126,8 @@ class InformationActions @Inject constructor() {
                                 location = addresses?.firstOrNull()?.locality
                                     ?: addresses?.firstOrNull()?.subAdminArea
                                     ?: addresses?.firstOrNull()?.adminArea
-                            } catch (e: Exception) {
-                                // Geocoder failed, use coordinates
+                                    ?: "${lastLocation.latitude},${lastLocation.longitude}"
+                            } catch (_: Exception) {
                                 location = "${lastLocation.latitude},${lastLocation.longitude}"
                             }
                         }
@@ -83,38 +139,83 @@ class InformationActions @Inject constructor() {
                 }
             }
 
-            // Final fallback
-            if (location == null || location.isBlank()) {
-                location = "my location"
+            // wttr.in auto-detects city via IP when the path segment is empty
+            val targetSegment = if (location.isNullOrBlank()) "" else URLEncoder.encode(location, "UTF-8")
+            val jsonWeather = fetchWttrJson(targetSegment, location)
+            if (jsonWeather != null) {
+                if (openBrowser) {
+                    runCatching {
+                        val q = URLEncoder.encode("weather in ${jsonWeather.area}", "UTF-8")
+                        context.startActivity(Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=$q".toUri()).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    }
+                }
+                return ActionResult(true, jsonWeather.spokenSummary, null)
             }
 
+            // Quick plain-text fallback
+            val fallbackText = try {
+                val url = java.net.URL("https://wttr.in/$targetSegment?format=%C,+%t")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                }
+                if (conn.responseCode in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText().trim() }.takeIf { it.isNotBlank() }
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+
+            if (fallbackText != null) {
+                val place = location ?: "your area"
+                return ActionResult(true, "The weather in $place is $fallbackText, Sir.", null)
+            }
+
+            return ActionResult(false, null, "I couldn't fetch the weather right now, Sir. Please check your internet connection.")
+        }
+
+        private data class WeatherInfo(val area: String, val spokenSummary: String)
+
+        private fun fetchWttrJson(targetSegment: String, explicitLocation: String?): WeatherInfo? {
             return try {
-                val weatherCondition = try {
-                    val url = java.net.URL("https://wttr.in/${URLEncoder.encode(location, "UTF-8")}?format=%C,+%t")
-                    val connection = url.openConnection() as java.net.HttpURLConnection
-                    connection.connectTimeout = 3000
-                    connection.readTimeout = 3000
-                    connection.inputStream.bufferedReader().use { it.readText().trim() }
-                } catch (e: Exception) {
-                    Log.e("GetWeather", "Failed to fetch weather from wttr.in: ${e.message}")
-                    "Unknown"
+                val url = java.net.URL("https://wttr.in/$targetSegment?format=j1")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    setRequestProperty("User-Agent", "curl/8.0")
                 }
+                if (conn.responseCode !in 200..299) return null
+                val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                val root = org.json.JSONObject(raw)
+                val current = root.optJSONArray("current_condition")?.optJSONObject(0) ?: return null
+                val tempC = current.optString("temp_C", "")
+                val feelsC = current.optString("FeelsLikeC", "")
+                val humidity = current.optString("humidity", "")
+                val desc = current.optJSONArray("weatherDesc")
+                    ?.optJSONObject(0)?.optString("value", "")?.trim().orEmpty()
+                val detectedArea = root.optJSONArray("nearest_area")
+                    ?.optJSONObject(0)
+                    ?.optJSONArray("areaName")
+                    ?.optJSONObject(0)
+                    ?.optString("value", "")
+                    ?.trim().orEmpty()
+                val place = explicitLocation?.takeIf { !it.contains(',') } ?: detectedArea.ifEmpty { "your area" }
+                if (tempC.isBlank()) return null
 
-                val query = URLEncoder.encode("weather in $location", "UTF-8")
-                val intent = Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=$query".toUri()).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val summary = buildString {
+                    append("It is ${tempC}°C")
+                    if (desc.isNotBlank()) append(" and ${desc.lowercase()}")
+                    append(" in $place")
+                    if (feelsC.isNotBlank() && feelsC != tempC) append(", feeling like ${feelsC}°C")
+                    if (humidity.isNotBlank()) append(" with ${humidity}% humidity")
+                    append(", Sir.")
                 }
-                context.startActivity(intent)
-
-                val resultMsg = if (weatherCondition != "Unknown") {
-                    "The current weather in $location is $weatherCondition. Opened search for details."
-                } else {
-                    "Here's the weather for $location! Opened search for details."
-                }
-                ActionResult(true, resultMsg, null)
+                WeatherInfo(place, summary)
             } catch (e: Exception) {
-                Log.e("GetWeather", "Weather failed: ${e.localizedMessage}")
-                ActionResult(false, null, "Couldn't check the weather right now. Please check your internet connection.")
+                Log.w("GetWeather", "wttr JSON parse failed: ${e.message}")
+                null
             }
         }
     }
@@ -271,13 +372,33 @@ class InformationActions @Inject constructor() {
         override val name: String = "DEFINE_WORD"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
             val word = params["word"] ?: return ActionResult(false, null, "word parameter is missing")
+            // Fetch spoken definition first via Dictionary API before falling back to browser
+            try {
+                val url = java.net.URL("https://api.dictionaryapi.dev/api/v2/entries/en/${URLEncoder.encode(word.trim(), "UTF-8")}")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 2500
+                    readTimeout = 2500
+                }
+                if (conn.responseCode in 200..299) {
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val def = org.json.JSONArray(raw)
+                        .optJSONObject(0)
+                        ?.optJSONArray("meanings")?.optJSONObject(0)
+                        ?.optJSONArray("definitions")?.optJSONObject(0)
+                        ?.optString("definition", "")?.trim()
+                    if (!def.isNullOrEmpty()) {
+                        return ActionResult(true, "$word means: $def", null)
+                    }
+                }
+            } catch (_: Exception) {}
+
             return try {
                 val query = URLEncoder.encode("define $word", "UTF-8")
                 val intent = Intent(Intent.ACTION_VIEW, "https://www.google.com/search?q=$query".toUri()).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                ActionResult(true, "Here's the definition of '$word'!", null)
+                ActionResult(true, "Opened definition for '$word', Sir.", null)
             } catch (e: Exception) {
                 Log.e("DefineWord", "Definition failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't look that up right now.")
@@ -346,13 +467,37 @@ class InformationActions @Inject constructor() {
     private class SummarizeUrlAction : Action {
         override val name: String = "SUMMARIZE_URL"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            val url = params["url"] ?: return ActionResult(false, null, "url is missing")
+            val urlStr = params["url"] ?: return ActionResult(false, null, "url is missing")
+            try {
+                val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                    setRequestProperty("User-Agent", "Mozilla/5.0 MatrixOne")
+                }
+                if (conn.responseCode in 200..299) {
+                    val html = conn.inputStream.bufferedReader().use { it.readText().take(24_000) }
+                    val title = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                        .find(html)?.groupValues?.get(1)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                    val plain = html
+                        .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+                        .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+                        .replace(Regex("<[^>]+>"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                    if (plain.isNotBlank()) {
+                        val prefix = if (title.isNotBlank()) "$title: " else ""
+                        val body = plain.take(260)
+                        return ActionResult(true, "$prefix$body", null)
+                    }
+                }
+            } catch (_: Exception) {}
+
             return try {
-                val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
+                val intent = Intent(Intent.ACTION_VIEW, urlStr.toUri()).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                ActionResult(true, "Opening that page for you!", null)
+                ActionResult(true, "Opened that page for you, Sir.", null)
             } catch (e: Exception) {
                 Log.e("SummarizeUrl", "URL failed: ${e.localizedMessage}")
                 ActionResult(false, null, "Couldn't open that link right now.")

@@ -104,8 +104,10 @@ class KokoroTtsEngine(private val context: Context) {
             "and" to "ænd"
         )
 
-        /** Lightweight offline English-to-Kokoro IPA phonemizer. */
-        internal fun textToPhonemes(text: String): String {
+        internal fun textToPhonemes(
+            text: String,
+            externalDict: Map<String, String>? = null
+        ): String {
             val normalized = text
                 .replace("'", "")
                 .replace("’", "")
@@ -123,8 +125,9 @@ class KokoroTtsEngine(private val context: Context) {
                     continue
                 }
                 val word = t.lowercase()
-                WORD_IPA_LEXICON[word]?.let { ipa ->
-                    out.append(ipa).append(' ')
+                val dictHit = externalDict?.get(word) ?: WORD_IPA_LEXICON[word]
+                if (dictHit != null) {
+                    out.append(dictHit).append(' ')
                     continue
                 }
                 out.append(phonemizeWord(word)).append(' ')
@@ -210,6 +213,8 @@ class KokoroTtsEngine(private val context: Context) {
     private var env: OrtEnvironment? = null
     private var session: OrtSession? = null
     private val voiceCache = HashMap<String, FloatArray>()
+    @Volatile private var ipaDictionary: Map<String, String>? = null
+    private val assetExtractLock = Any()
     @Volatile private var activeTrack: AudioTrack? = null
     @Volatile private var stopped = false
 
@@ -223,6 +228,46 @@ class KokoroTtsEngine(private val context: Context) {
 
     fun isReady(): Boolean = modelFile().let { it.exists() && it.length() > 1_000_000L } &&
         voicesFile().let { it.exists() && it.length() > 100_000L }
+
+    /**
+     * Ensures the bundled Kokoro-82M voice pack inside APK assets is extracted
+     * to app storage so offline neural speech works immediately out of the box.
+     */
+    fun ensureBundledAssetsReady(): Boolean {
+        if (isReady()) return true
+        synchronized(assetExtractLock) {
+            if (isReady()) return true
+            return try {
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "Extracting bundled Kokoro voice assets...")
+                extractAssetIfMissing("models/kokoro/$VOICES_FILENAME", voicesFile(), 100_000L)
+                extractAssetIfMissing("models/kokoro/$MODEL_FILENAME", modelFile(), 1_000_000L)
+                val ready = isReady()
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "Kokoro assets ready=$ready")
+                ready
+            } catch (e: Exception) {
+                Log.w(TAG, "Bundled Kokoro assets unavailable: ${e.message}")
+                com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(TAG, "Kokoro asset extract failed: ${e.message}", isError = true)
+                false
+            }
+        }
+    }
+
+    private fun extractAssetIfMissing(assetPath: String, dest: File, minBytes: Long) {
+        if (dest.exists() && dest.length() > minBytes) return
+        val tmp = File(dest.parentFile, "${dest.name}.part")
+        context.assets.open(assetPath).use { input ->
+            FileOutputStream(tmp).use { fos ->
+                val buf = ByteArray(65536)
+                while (true) {
+                    val r = input.read(buf)
+                    if (r <= 0) break
+                    fos.write(buf, 0, r)
+                }
+            }
+        }
+        if (dest.exists()) dest.delete()
+        if (!tmp.renameTo(dest)) throw IllegalStateException("Failed renaming ${tmp.name}")
+    }
 
     /** Downloads Kokoro ONNX (~325 MB) + voices pack (~28 MB) cleanly for 100% offline use. */
     fun downloadVoicePack(onProgress: (percent: Int, status: String) -> Unit): Boolean {
@@ -283,6 +328,30 @@ class KokoroTtsEngine(private val context: Context) {
         if (!tmp.renameTo(dest)) throw IllegalStateException("Failed renaming ${tmp.name}")
     }
 
+    fun prewarmSession(): Boolean {
+        if (!ensureBundledAssetsReady()) return false
+        ensureIpaDictionaryLoaded()
+        return ensureSession() != null && loadVoiceMatrix(DEFAULT_VOICE) != null
+    }
+
+    @Synchronized
+    private fun ensureIpaDictionaryLoaded(): Map<String, String> {
+        ipaDictionary?.let { return it }
+        val loaded = HashMap<String, String>(22000)
+        runCatching {
+            context.assets.open("models/kokoro/ipa_dict.txt").bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    val tab = line.indexOf('\t')
+                    if (tab > 0 && tab < line.length - 1) {
+                        loaded[line.substring(0, tab)] = line.substring(tab + 1)
+                    }
+                }
+            }
+        }
+        ipaDictionary = loaded
+        return loaded
+    }
+
     @Synchronized
     private fun ensureSession(): OrtSession? {
         if (!isReady()) return null
@@ -290,7 +359,10 @@ class KokoroTtsEngine(private val context: Context) {
         return try {
             val ortEnv = OrtEnvironment.getEnvironment()
             env = ortEnv
-            val opts = OrtSession.SessionOptions()
+            val opts = OrtSession.SessionOptions().apply {
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+            }
             session = ortEnv.createSession(modelFile().absolutePath, opts)
             session
         } catch (e: Exception) {
@@ -358,11 +430,13 @@ class KokoroTtsEngine(private val context: Context) {
      */
     fun speakBlocking(text: String, voice: String = DEFAULT_VOICE, speed: Float = 1.08f): Boolean {
         stopped = false
+        ensureBundledAssetsReady()
+        val dict = ensureIpaDictionaryLoaded()
         val ortSession = ensureSession() ?: return false
         val ortEnv = env ?: return false
         val voiceData = loadVoiceMatrix(voice) ?: loadVoiceMatrix("af_heart") ?: return false
 
-        val phonemes = textToPhonemes(text)
+        val phonemes = textToPhonemes(text, dict)
         if (phonemes.isEmpty()) return false
         val tokens = encodePhonemes(phonemes)
         val styleIndex = (tokens.size - 2).coerceIn(0, 509)
@@ -372,53 +446,72 @@ class KokoroTtsEngine(private val context: Context) {
             System.arraycopy(voiceData, startOffset, styleSlice, 0, 256)
         }
 
+        val tokenInputName = if ("input_ids" in ortSession.inputNames) "input_ids" else "tokens"
+        var tokensTensor: OnnxTensor? = null
+        var styleTensor: OnnxTensor? = null
+        var speedTensor: OnnxTensor? = null
+        val synthStart = System.currentTimeMillis()
         return try {
-            val tokensTensor = OnnxTensor.createTensor(
+            tokensTensor = OnnxTensor.createTensor(
                 ortEnv,
                 LongBuffer.wrap(tokens),
                 longArrayOf(1L, tokens.size.toLong())
             )
-            val styleTensor = OnnxTensor.createTensor(
+            styleTensor = OnnxTensor.createTensor(
                 ortEnv,
                 FloatBuffer.wrap(styleSlice),
                 longArrayOf(1L, 256L)
             )
-            val speedTensor = OnnxTensor.createTensor(
+            speedTensor = OnnxTensor.createTensor(
                 ortEnv,
                 FloatBuffer.wrap(floatArrayOf(speed)),
                 longArrayOf(1L)
             )
             val inputs = mapOf(
-                "tokens" to tokensTensor,
+                tokenInputName to tokensTensor,
                 "style" to styleTensor,
                 "speed" to speedTensor
             )
+            val synthMs: Long
+            val audioArr: FloatArray
             ortSession.run(inputs).use { results ->
-                val audioArr = when (val rawOut = results[0].value) {
+                audioArr = when (val rawOut = results[0].value) {
                     is FloatArray -> rawOut
                     is Array<*> -> rawOut.firstOrNull() as? FloatArray
                     else -> null
                 } ?: return false
-                playFloatAudio(audioArr)
+                synthMs = System.currentTimeMillis() - synthStart
             }
-            tokensTensor.close()
-            styleTensor.close()
-            speedTensor.close()
+            if (stopped) return false
+            com.opendroid.ai.core.crash.MatrixDiagnosticLogger.log(
+                "VoiceOut",
+                "Kokoro \"$text\" (synth=${synthMs}ms)"
+            )
+            playFloatAudio(audioArr)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Kokoro ONNX synthesis failed", e)
             false
+        } finally {
+            runCatching { tokensTensor?.close() }
+            runCatching { styleTensor?.close() }
+            runCatching { speedTensor?.close() }
         }
     }
 
     private fun playFloatAudio(samples: FloatArray) {
         if (samples.isEmpty() || stopped) return
-        val pcm = ByteArray(samples.size * 2)
+        val leadSilence = 480   // 20ms lead-in avoids cold-start clip
+        val tailSilence = 3600  // 150ms tail ensures final syllable isn't clipped by track.stop()
+        val totalSamples = leadSilence + samples.size + tailSilence
+        val pcm = ByteArray(totalSamples * 2)
         val bb = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until leadSilence) bb.putShort(0)
         for (s in samples) {
             val clamped = s.coerceIn(-1f, 1f)
             bb.putShort((clamped * 32767f).roundToInt().toShort())
         }
+        for (i in 0 until tailSilence) bb.putShort(0)
 
         val minBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
@@ -453,6 +546,12 @@ class KokoroTtsEngine(private val context: Context) {
                 val written = track.write(pcm, offset, chunk)
                 if (written <= 0) break
                 offset += written
+            }
+            if (!stopped) {
+                val deadline = System.currentTimeMillis() + 800L
+                while (!stopped && track.playbackHeadPosition < totalSamples - 400 && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25)
+                }
             }
         } finally {
             activeTrack = null

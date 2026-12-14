@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -42,15 +43,8 @@ fun OnboardingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-    var stage by remember { mutableStateOf(OnboardingStage.INTRODUCTION) }
+    var stage by remember { mutableStateOf(OnboardingStage.PERMISSIONS) }
     var showError by remember { mutableStateOf(false) }
-
-    // A user returning to a stored profile skips straight past the introduction, as before.
-    LaunchedEffect(uiState.isLoading) {
-        if (!uiState.isLoading && uiState.name.isNotBlank() && uiState.dateOfBirth.isNotBlank()) {
-            stage = OnboardingStage.PERMISSION_PROMPT
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -59,7 +53,7 @@ fun OnboardingScreen(
                     val titleText = when (stage) {
                         OnboardingStage.INTRODUCTION -> "About You"
                         OnboardingStage.PERMISSION_PROMPT -> "Permissions"
-                        OnboardingStage.PERMISSIONS -> "Grant Permissions"
+                        OnboardingStage.PERMISSIONS -> "Permissions"
                     }
                     Text(titleText, color = TextPrimary, fontWeight = FontWeight.Bold)
                 },
@@ -129,18 +123,16 @@ private fun IntroductionPanel(
     ) {
         Box(
             modifier = Modifier
-                .size(130.dp)
+                .size(116.dp)
                 .clip(CircleShape)
-                .background(CardBackground)
-                .border(2.5.dp, Brush.horizontalGradient(listOf(TextPrimary.copy(alpha = 0.4f), AccentCyan)), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(id = com.opendroid.ai.R.drawable.bot),
-                contentDescription = "Matrix Bot Avatar",
-                modifier = Modifier.size(120.dp)
-            )
-        }
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(TextPrimary, TextSecondary.copy(alpha = 0.5f), DarkBackground),
+                        center = Offset(72f, 64f),
+                        radius = 200f
+                    )
+                )
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
 
@@ -154,7 +146,7 @@ private fun IntroductionPanel(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "Your standalone autonomous Android assistant (Matrix / Mat). Please introduce yourself so I can serve you personally, Sir.",
+            text = "Your autonomous Android AI assistant. Please introduce yourself so I can serve you personally, Sir.",
             fontSize = 14.sp,
             color = TextSecondary,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -319,18 +311,16 @@ fun PermissionPromptPanel(
     ) {
         Box(
             modifier = Modifier
-                .size(130.dp)
+                .size(116.dp)
                 .clip(CircleShape)
-                .background(CardBackground)
-                .border(3.dp, Brush.horizontalGradient(listOf(AccentCyan, AccentPurple)), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(id = com.opendroid.ai.R.drawable.bot),
-                contentDescription = "Matrix Bot Avatar",
-                modifier = Modifier.size(120.dp)
-            )
-        }
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(TextPrimary, TextSecondary.copy(alpha = 0.5f), DarkBackground),
+                        center = Offset(72f, 64f),
+                        radius = 200f
+                    )
+                )
+        )
 
         Spacer(modifier = Modifier.height(24.dp))
 
@@ -368,7 +358,7 @@ fun PermissionPromptPanel(
             colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = DarkBackground),
             shape = RoundedCornerShape(8.dp)
         ) {
-            Text("Grant Permissions", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("Continue", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
     }
 }

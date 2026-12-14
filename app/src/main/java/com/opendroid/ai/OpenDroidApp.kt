@@ -50,6 +50,7 @@ class OpenDroidApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.opendroid.ai.core.crash.MatrixDiagnosticLogger.init(this)
 
         // Installed first so that a crash in any later startup step is captured.
         installCrashHandler()

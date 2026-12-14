@@ -25,7 +25,7 @@ class GroqProvider @Inject constructor(
 ) : LLMProvider {
 
     override val name: String = "Groq"
-    override val availableModels: List<String> = listOf("llama-3.3-70b-specdec", "llama3-70b-8192", "gemma2-9b-it", "mixtral-8x7b-32768")
+    override val availableModels: List<String> = listOf("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b")
 
     private val gson = Gson()
     private val mediaType = "application/json; charset=utf-8".toMediaType()
@@ -40,14 +40,22 @@ class GroqProvider @Inject constructor(
 
         val messagesList = request.messages.toOpenAIMessages(request.systemPrompt)
 
-        val selectedModel = request.model?.takeIf { it.isNotBlank() } ?: "llama-3.3-70b-specdec"
+        val selectedModel = request.model?.takeIf { it.isNotBlank() } ?: "openai/gpt-oss-20b"
 
+        val effectiveMaxTokens = if (selectedModel.startsWith("openai/gpt-oss")) {
+            request.maxTokens.coerceAtLeast(400)
+        } else {
+            request.maxTokens
+        }
         val requestBodyMap = mutableMapOf<String, Any>(
             "model" to selectedModel,
             "messages" to messagesList,
             "temperature" to request.temperature,
-            "max_tokens" to request.maxTokens
+            "max_tokens" to effectiveMaxTokens
         )
+        if (selectedModel.startsWith("openai/gpt-oss")) {
+            requestBodyMap["reasoning_effort"] = "low"
+        }
         if (request.responseFormat == ResponseFormat.JSON) {
             requestBodyMap["response_format"] = mapOf("type" to "json_object")
         }

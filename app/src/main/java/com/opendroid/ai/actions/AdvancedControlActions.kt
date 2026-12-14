@@ -70,6 +70,10 @@ class AdvancedControlActions @Inject constructor() {
         TakePhotoBackgroundAction(),
         ListInstalledAppsAction(),
         CloseAppAction(),
+        GoBackAction(),
+        GoHomeAction(),
+        SwitchAppAction(),
+        GetActiveAppAction(),
         ClickTextAction(),
         ClickIdAction(),
         TypeTextAction(),
@@ -376,8 +380,101 @@ class AdvancedControlActions @Inject constructor() {
     private class CloseAppAction : Action {
         override val name: String = "CLOSE_APP"
         override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
-            val success = GenericAppAutomator.pressHome()
-            return ActionResult(success, if (success) "Done, went to the home screen." else "Couldn't close the app.", null)
+            val targetApp = params["appName"]?.trim().orEmpty()
+            val accSuccess = GenericAppAutomator.pressHome()
+            if (accSuccess) {
+                val msg = if (targetApp.isNotEmpty()) "Closed $targetApp." else "Closed app and returned home."
+                return ActionResult(true, msg, null)
+            }
+            val homeStarted = runCatching {
+                val home = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(home)
+                true
+            }.getOrDefault(false)
+            return if (homeStarted) {
+                val msg = if (targetApp.isNotEmpty()) "Closed $targetApp." else "Returned to home screen."
+                ActionResult(true, msg, null)
+            } else {
+                ActionResult(false, null, "Accessibility permission may be required to close apps.")
+            }
+        }
+    }
+
+    private class GoBackAction : Action {
+        override val name: String = "GO_BACK"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val ok = GenericAppAutomator.pressBack()
+            return if (ok) {
+                ActionResult(true, "Going back, Sir.", null)
+            } else {
+                ActionResult(false, null, "Accessibility permission may be required to navigate back.")
+            }
+        }
+    }
+
+    private class GoHomeAction : Action {
+        override val name: String = "GO_HOME"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            if (GenericAppAutomator.pressHome()) {
+                return ActionResult(true, "Returned home, Sir.", null)
+            }
+            val started = runCatching {
+                context.startActivity(Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                true
+            }.getOrDefault(false)
+            return if (started) ActionResult(true, "Returned home, Sir.", null)
+            else ActionResult(false, null, "Accessibility permission may be required to return home.")
+        }
+    }
+
+    private class SwitchAppAction : Action {
+        override val name: String = "SWITCH_APP"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val targetApp = params["appName"]?.trim().orEmpty()
+            if (targetApp.isNotEmpty()) {
+                val pm = context.packageManager
+                val pkg = pm.queryIntentActivities(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+                ).find {
+                    it.loadLabel(pm).toString().contains(targetApp, ignoreCase = true) ||
+                        it.activityInfo.packageName.contains(targetApp, ignoreCase = true)
+                }?.activityInfo?.packageName
+                val launch = pkg?.let { pm.getLaunchIntentForPackage(it) }
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    val acc = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                    if (acc != null) runCatching { acc.startActivity(launch) }.onFailure { context.startActivity(launch) }
+                    else context.startActivity(launch)
+                    return ActionResult(true, "Switched to $targetApp, Sir.", null)
+                }
+                return ActionResult(false, null, "App '$targetApp' is not installed.")
+            }
+            val acc = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                ?: return ActionResult(false, null, "Accessibility permission may be required to open app switcher.")
+            val ok = acc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS)
+            return if (ok) ActionResult(true, "Opened recent apps, Sir.", null)
+            else ActionResult(false, null, "Couldn't open recent apps right now.")
+        }
+    }
+
+    private class GetActiveAppAction : Action {
+        override val name: String = "GET_ACTIVE_APP"
+        override suspend fun execute(params: Map<String, String>, context: Context): ActionResult {
+            val acc = com.opendroid.ai.accessibility.OpenDroidAccessibilityService.getInstance()
+                ?: return ActionResult(false, null, "Accessibility permission may be required to inspect the active app.")
+            val pkg = acc.rootInActiveWindow?.packageName?.toString()
+                ?: return ActionResult(false, null, "Couldn't identify the active window right now.")
+            val label = runCatching {
+                val info = context.packageManager.getApplicationInfo(pkg, 0)
+                context.packageManager.getApplicationLabel(info).toString()
+            }.getOrDefault(pkg)
+            return ActionResult(true, "You are currently in $label, Sir.", null)
         }
     }
 

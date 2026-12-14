@@ -26,7 +26,15 @@ class GeminiProvider @Inject constructor(
 ) : LLMProvider {
 
     override val name: String = "Google Gemini"
-    override val availableModels: List<String> = listOf("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-pro", "gemini-nano")
+    override val availableModels: List<String> = listOf(
+        "gemini-2.5-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
+        "gemma-4-26b-a4b-it",
+        "gemini-nano"
+    )
 
     private val gson = Gson()
     private val mediaType = "application/json; charset=utf-8".toMediaType()
@@ -82,6 +90,9 @@ class GeminiProvider @Inject constructor(
         )
         if (request.responseFormat == ResponseFormat.JSON) {
             generationConfig["responseMimeType"] = "application/json"
+        } else if (request.maxTokens <= 600) {
+            // Keep fast voice/text chat snappy by skipping hidden chain-of-thought latency.
+            generationConfig["thinkingConfig"] = mapOf("thinkingBudget" to 0)
         }
         requestBodyMap["generationConfig"] = generationConfig
 
@@ -111,7 +122,11 @@ class GeminiProvider @Inject constructor(
             val firstCandidate = candidates[0].asJsonObject
             val contentObj = firstCandidate.getAsJsonObject("content")
             val parts = contentObj.getAsJsonArray("parts")
-            val text = parts[0].asJsonObject.get("text").asString
+            val text = (0 until parts.size())
+                .mapNotNull { i -> parts[i].asJsonObject.get("text")?.takeIf { !it.isJsonNull }?.asString }
+                .joinToString("")
+                .takeIf { it.isNotBlank() }
+                ?: throw IOException("Empty text part from Gemini")
 
             val usageMetadata = jsonResponse.getAsJsonObject("usageMetadata")
             val totalTokens = usageMetadata?.get("totalTokenCount")?.asInt ?: 0
@@ -136,7 +151,7 @@ class GeminiProvider @Inject constructor(
               "speech": "I have set up a quick on-device task flow.",
               "type": "SIMPLE",
               "action": "WEB_SEARCH",
-              "params": {"query": "OpenDroid on-device response"},
+              "params": {"query": "Matrix on-device response"},
               "plan": null,
               "memoryUpdate": null,
               "confidence": 0.95,
@@ -145,7 +160,7 @@ class GeminiProvider @Inject constructor(
             }
             """.trimIndent()
         } else {
-            "OpenDroid on-device Gemini Nano mock completed successfully."
+            "Matrix on-device Gemini Nano mock completed successfully."
         }
 
         return LLMResponse(

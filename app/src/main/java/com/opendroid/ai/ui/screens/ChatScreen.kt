@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -29,8 +31,11 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,6 +46,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -98,10 +107,14 @@ fun ChatScreen(
     val llmConfig by viewModel.llmConfig.collectAsState()
     val liveVoiceState by viewModel.liveVoiceState.collectAsState()
     val liveVoiceTranscript by viewModel.liveVoiceTranscript.collectAsState()
+    val serviceMuted by viewModel.isVoiceMuted.collectAsState()
+    val backupVoiceActive by viewModel.isVoiceBackupActive.collectAsState()
+    val micLevel by viewModel.micLevel.collectAsState()
     val currentSessionId = sessions.firstOrNull { it.isCurrent }?.id
     val runningElsewhere = runningSessionId != null && runningSessionId != currentSessionId
 
     val listState = rememberLazyListState()
+    var showTextHistory by remember { mutableStateOf(false) }
     var inputQuery by remember { mutableStateOf("") }
     var isListening by remember { mutableStateOf(false) }
     var transcriptionText by remember { mutableStateOf("") }
@@ -177,25 +190,7 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
-            isListening = true
-            voiceError = null
-            transcriptionText = ""
-            speechRecognizer.startListening(
-                onResult = { text ->
-                    isListening = false
-                    mergeDictatedText(text)
-                    transcriptionText = ""
-                },
-                onPartialResult = { partial ->
-                    transcriptionText = partial
-                },
-                onError = { err ->
-                    isListening = false
-                    mergeDictatedText(transcriptionText)
-                    transcriptionText = ""
-                    voiceError = err
-                }
-            )
+            viewModel.startLiveVoiceIfIdle(context)
         }
     }
 
@@ -209,156 +204,59 @@ fun ChatScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(CardBackground)
+                            .border(1.dp, BorderColor, CircleShape)
+                            .clickable(onClick = onOpenDrawer),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Menu,
                             contentDescription = "Open menu",
-                            tint = TextPrimary
+                            tint = TextPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 },
-                title = {
-                    Column {
-                        Text(
-                            text = "Matrix",
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary,
-                            fontSize = 18.sp
-                        )
-                        AgentStatusSubtitle(visibleAgentState, runningElsewhere)
-                    }
-                },
+                title = {},
                 actions = {
-                    val autoMode = llmConfig.resolvedAutoMode()
-                    val chipColor = when (autoMode) {
-                        AutoMode.OFF -> TextSecondary
-                        AutoMode.AUTO -> TextPrimary
-                        AutoMode.YOLO -> AccentRed
-                    }
-                    OutlinedButton(
-                        onClick = { viewModel.cycleAutoMode() },
-                        border = BorderStroke(1.dp, chipColor.copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = chipColor),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(if (showTextHistory) TextPrimary else CardBackground)
+                            .border(1.dp, BorderColor, CircleShape)
+                            .clickable { showTextHistory = !showTextHistory },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = when (autoMode) {
-                                AutoMode.OFF -> "MANUAL"
-                                AutoMode.AUTO -> "AUTO"
-                                AutoMode.YOLO -> "YOLO"
-                            },
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    IconButton(onClick = { viewModel.newChat() }) {
                         Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "New chat",
-                            tint = TextSecondary
+                            imageVector = Icons.Default.ChatBubbleOutline,
+                            contentDescription = "Toggle chat history",
+                            tint = if (showTextHistory) DarkBackground else TextPrimary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Box {
-                        IconButton(onClick = { showChatMenu = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Forum,
-                                contentDescription = "Chats",
-                                tint = TextSecondary
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showChatMenu,
-                            onDismissRequest = { showChatMenu = false },
-                            modifier = Modifier.background(DarkSurface)
-                        ) {
-                            if (sessions.isEmpty()) {
-                                DropdownMenuItem(
-                                    text = { Text("No chats yet", color = TextSecondary, fontSize = 13.sp) },
-                                    onClick = {},
-                                    enabled = false
-                                )
-                            }
-                            sessions.forEach { session ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = session.title,
-                                                color = if (session.isCurrent) TextPrimary else TextSecondary,
-                                                fontWeight = if (session.isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                                fontSize = 13.sp,
-                                                maxLines = 1
-                                            )
-                                            // Small "still running" dot: a task can now keep
-                                            // executing in a chat the user has switched away
-                                            // from, so this is the only place that fact is
-                                            // visible once its row scrolls out of the top bar.
-                                            if (runningSessionId == session.id) {
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(CircleShape)
-                                                        .background(AccentCyan)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    leadingIcon = if (session.isCurrent) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = TextPrimary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    } else null,
-                                    trailingIcon = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(
-                                                onClick = {
-                                                    renameText = session.title
-                                                    sessionPendingRename = session
-                                                    showChatMenu = false
-                                                },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Edit,
-                                                    contentDescription = "Rename chat",
-                                                    tint = TextSecondary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    sessionPendingDelete = session
-                                                    showChatMenu = false
-                                                },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Delete,
-                                                    contentDescription = "Delete chat",
-                                                    tint = AccentRed,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onClick = {
-                                        showChatMenu = false
-                                        viewModel.switchToSession(session.id)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    TextButton(onClick = { viewModel.clearChat() }) {
-                        Text("Clear", color = TextSecondary, fontSize = 12.sp)
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 12.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(CardBackground)
+                            .border(1.dp, BorderColor, CircleShape)
+                            .clickable(onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Settings",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = DarkBackground)
@@ -374,283 +272,225 @@ fun ChatScreen(
                 .consumeWindowInsets(padding)
                 .imePadding()
         ) {
+            // Minimal Pulsing 3D Sphere Orb (App open -> voice open; tap orb = mute/deafen, tap again = unmute)
+            var isMutedDeafened by remember { mutableStateOf(serviceMuted) }
+            LaunchedEffect(serviceMuted) {
+                isMutedDeafened = serviceMuted
+            }
+            val liveActive = liveVoiceState in setOf(
+                GeminiLiveVoiceClient.LiveState.CONNECTING,
+                GeminiLiveVoiceClient.LiveState.LISTENING,
+                GeminiLiveVoiceClient.LiveState.SPEAKING,
+                GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION
+            ) || backupVoiceActive || visibleAgentState is AgentState.Listening || visibleAgentState is AgentState.Speaking
+
+            // App opens -> voice opens automatically
+            LaunchedEffect(Unit) {
+                val audioPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                )
+                if (audioPerm != PackageManager.PERMISSION_GRANTED) {
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                } else if (!isMutedDeafened) {
+                    viewModel.startLiveVoiceIfIdle(context)
+                }
+            }
+
+            val toggleMuteDeafen: () -> Unit = {
+                val audioPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                )
+                if (audioPerm != PackageManager.PERMISSION_GRANTED) {
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                } else if (!isMutedDeafened) {
+                    isMutedDeafened = true
+                    viewModel.muteAndDeafenVoice(context)
+                } else {
+                    isMutedDeafened = false
+                    viewModel.startLiveVoiceIfIdle(context)
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(bottom = 80.dp)
             ) {
-                // Minimal Pulsing 3D Sphere Orb (App open -> voice open; tap orb = mute/deafen, tap again = unmute)
-                var isMutedDeafened by remember { mutableStateOf(false) }
-                val liveActive = liveVoiceState in setOf(
-                    GeminiLiveVoiceClient.LiveState.CONNECTING,
-                    GeminiLiveVoiceClient.LiveState.LISTENING,
-                    GeminiLiveVoiceClient.LiveState.SPEAKING,
-                    GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION
-                )
+                val isReplying = liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING ||
+                    visibleAgentState is AgentState.Speaking
+                val isThinking = visibleAgentState is AgentState.Thinking ||
+                    liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION
+                val isTalking = !isMutedDeafened && (micLevel > 0.04f || isReplying || isThinking)
 
-                // App opens -> voice opens automatically
-                LaunchedEffect(Unit) {
-                    val audioPerm = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    )
-                    if (audioPerm == PackageManager.PERMISSION_GRANTED && !isMutedDeafened) {
-                        viewModel.startLiveVoiceIfIdle { fallbackMsg ->
-                            voiceError = fallbackMsg
-                        }
-                    }
-                }
-
-                val toggleMuteDeafen: () -> Unit = {
-                    val audioPerm = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    )
-                    if (audioPerm != PackageManager.PERMISSION_GRANTED) {
-                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else if (!isMutedDeafened) {
-                        isMutedDeafened = true
-                        viewModel.muteAndDeafenVoice()
-                        try {
-                            context.startService(
-                                android.content.Intent(context, com.opendroid.ai.core.service.OpenDroidService::class.java).apply {
-                                    action = com.opendroid.ai.core.service.OpenDroidService.ACTION_MUTE_DEAFEN
-                                }
-                            )
-                        } catch (_: Exception) {
-                        }
-                    } else {
-                        isMutedDeafened = false
-                        viewModel.startLiveVoiceIfIdle { fallbackMsg ->
-                            voiceError = fallbackMsg
-                        }
-                    }
-                }
-
-                val orbTransition = rememberInfiniteTransition(label = "orbPulse")
-                val orbPulse by orbTransition.animateFloat(
-                    initialValue = 0.94f,
+                val smoothLevel by animateFloatAsState(
                     targetValue = when {
-                        isMutedDeafened -> 0.96f
-                        liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> 1.18f
-                        liveVoiceState == GeminiLiveVoiceClient.LiveState.LISTENING -> 1.10f
-                        liveVoiceState == GeminiLiveVoiceClient.LiveState.CONNECTING ||
-                            liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> 1.07f
-                        else -> 1.02f
+                        isMutedDeafened -> 0f
+                        isReplying -> 0.85f
+                        isThinking -> 0.35f
+                        else -> micLevel.coerceIn(0f, 1f)
                     },
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(
-                            durationMillis = when {
-                                isMutedDeafened -> 2600
-                                liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> 550
-                                liveActive -> 900
-                                else -> 1800
-                            },
-                            easing = FastOutSlowInEasing
-                        ),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "orbScale"
+                    animationSpec = tween(durationMillis = 90),
+                    label = "waveEnergy"
                 )
 
-                val sphereHighlight = TextPrimary
-                val sphereMid = TextSecondary.copy(alpha = if (isMutedDeafened) 0.25f else 0.55f)
-                val sphereShadow = CardBackground
-
-                if (history.isNotEmpty()) {
-                    // Compact pulsing sphere bar when chat has messages
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(CardBackground)
-                            .border(1.dp, if (isMutedDeafened) BorderColor else TextPrimary.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
-                            .clickable(onClick = toggleMuteDeafen)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .scale(orbPulse)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.radialGradient(
-                                            colors = listOf(sphereHighlight, sphereMid, sphereShadow),
-                                            center = Offset(18f, 16f),
-                                            radius = 48f
-                                        )
-                                    )
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = when {
-                                        isMutedDeafened -> "Muted"
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.CONNECTING -> "Connecting..."
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.LISTENING -> "Listening, Sir"
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> "Speaking"
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> "Working..."
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.FALLBACK -> "Offline Voice"
-                                        else -> "Listening, Sir"
-                                    },
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isMutedDeafened) TextSecondary else TextPrimary
-                                )
-                                if (liveVoiceTranscript.isNotBlank() && !isMutedDeafened) {
-                                    Text(
-                                        text = liveVoiceTranscript,
-                                        fontSize = 11.sp,
-                                        color = TextSecondary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = if (isMutedDeafened) "Unmute" else "Mute",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isMutedDeafened) TextPrimary else TextSecondary
-                        )
+                var wavePhase by remember { mutableFloatStateOf(0f) }
+                LaunchedEffect(isTalking) {
+                    while (isTalking) {
+                        wavePhase += if (isReplying) 0.22f else 0.16f
+                        delay(16L)
                     }
                 }
 
-                // Messages List
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp)
-                ) {
-                    if (history.isEmpty()) {
-                        item {
-                            Column(
+                if (!showTextHistory) {
+                    // Pure voice-first screen: reactive monochrome circle with internal waves/patterns;
+                    // stays calm when silent and vibrates/pulses strictly when talking or replying.
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(24.dp)
+                        ) {
+                            val circlePrimary = TextPrimary
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 96.dp, bottom = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(20.dp)
+                                    .size(230.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = toggleMuteDeafen)
                             ) {
-                                // Whole pulsing 3D sphere (no icon, no waves, tap to mute/unmute)
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(164.dp)
-                                        .scale(orbPulse)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = toggleMuteDeafen)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(164.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.radialGradient(
-                                                    colors = listOf(
-                                                        TextPrimary.copy(alpha = if (isMutedDeafened) 0.06f else 0.18f),
-                                                        Color.Transparent
-                                                    )
-                                                )
-                                            )
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(116.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.radialGradient(
-                                                    colors = if (isMutedDeafened) {
-                                                        listOf(TextSecondary.copy(alpha = 0.45f), CardBackground, DarkBackground)
-                                                    } else {
-                                                        listOf(sphereHighlight, sphereMid, DarkBackground)
-                                                    },
-                                                    center = Offset(72f, 64f),
-                                                    radius = 210f
-                                                )
-                                            )
-                                    )
-                                }
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val radius = (size.minDimension / 2f) - 10.dp.toPx()
+                                    val cx = size.width / 2f
+                                    val cy = size.height / 2f
+                                    val energy = smoothLevel
 
-                                Text(
-                                    text = when {
-                                        isMutedDeafened -> "Muted • Tap sphere to unmute"
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.CONNECTING -> "Connecting, Sir..."
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.LISTENING -> "Listening, Sir"
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.SPEAKING -> "Speaking"
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.EXECUTING_ACTION -> "Working..."
-                                        liveVoiceState == GeminiLiveVoiceClient.LiveState.FALLBACK -> "Offline Voice Active"
-                                        else -> "Voice Active"
-                                    },
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isMutedDeafened) TextSecondary else TextPrimary
-                                )
-                                if (liveVoiceTranscript.isNotBlank() && !isMutedDeafened) {
-                                    Text(
-                                        text = liveVoiceTranscript,
-                                        fontSize = 12.sp,
-                                        color = TextSecondary,
-                                        lineHeight = 18.sp
+                                    // Crisp outer circle ring (pulses slightly only on active speech)
+                                    val dynamicRadius = radius + (energy * 7.dp.toPx() * kotlin.math.sin(wavePhase.toDouble()).toFloat())
+                                    drawCircle(
+                                        color = circlePrimary.copy(alpha = if (isMutedDeafened) 0.25f else (0.55f + energy * 0.45f)),
+                                        radius = dynamicRadius,
+                                        center = Offset(cx, cy),
+                                        style = Stroke(width = (1.6f + energy * 1.4f).dp.toPx())
                                     )
+
+                                    // Inner circle clip for harmonic waves & pattern
+                                    val clipCircle = Path().apply {
+                                        addOval(
+                                            androidx.compose.ui.geometry.Rect(
+                                                cx - dynamicRadius + 2f,
+                                                cy - dynamicRadius + 2f,
+                                                cx + dynamicRadius - 2f,
+                                                cy + dynamicRadius - 2f
+                                            )
+                                        )
+                                    }
+                                    clipPath(clipCircle) {
+                                        // Subtle inner pattern ring
+                                        drawCircle(
+                                            color = circlePrimary.copy(alpha = if (isMutedDeafened) 0.08f else (0.14f + energy * 0.22f)),
+                                            radius = dynamicRadius * (0.64f + energy * 0.08f * kotlin.math.cos((wavePhase * 1.3f).toDouble()).toFloat()),
+                                            center = Offset(cx, cy),
+                                            style = Stroke(width = 1.dp.toPx())
+                                        )
+
+                                        // 3 reactive harmonic waves inside the circle
+                                        val leftX = cx - dynamicRadius
+                                        val rightX = cx + dynamicRadius
+                                        val span = rightX - leftX
+                                        val ampBase = if (isMutedDeafened) 0f else (2.dp.toPx() + energy * 28.dp.toPx())
+                                        val waveConfigs = listOf(
+                                            Triple(1.0f, 2.2f, 0.90f),
+                                            Triple(0.65f, 3.6f, 0.45f),
+                                            Triple(0.45f, 5.0f, 0.28f)
+                                        )
+                                        waveConfigs.forEachIndexed { idx, (ampScale, freq, alphaScale) ->
+                                            val wavePath = Path()
+                                            val steps = 72
+                                            for (s in 0..steps) {
+                                                val t = s.toFloat() / steps
+                                                val x = leftX + t * span
+                                                // Taper amplitude smoothly toward circle edges
+                                                val env = kotlin.math.sin(t * Math.PI).toFloat()
+                                                val theta = t * freq * Math.PI.toFloat() * 2f + wavePhase * (1f + idx * 0.35f)
+                                                val mod = if (isReplying) {
+                                                    0.65f + 0.35f * kotlin.math.sin(wavePhase * 0.8 + idx)
+                                                } else {
+                                                    1f
+                                                }
+                                                val y = cy + kotlin.math.sin(theta.toDouble()).toFloat() * ampBase * ampScale * env * mod.toFloat()
+                                                if (s == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                                            }
+                                            drawPath(
+                                                path = wavePath,
+                                                color = circlePrimary.copy(alpha = if (isMutedDeafened) 0.12f else alphaScale),
+                                                style = Stroke(width = (2.0f - idx * 0.4f).dp.toPx(), cap = StrokeCap.Round)
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
-                    items(history) { msg ->
-                        ChatBubble(
-                            message = msg,
-                            viewModel = viewModel,
-                            context = context,
-                            onEditRequested = { startEditingMessage(it) }
-                        )
-                    }
-                    
-                    // Show a typing/thinking bubble if thinking - scoped to this chat, see
-                    // visibleAgentState.
-                    if (visibleAgentState is AgentState.Thinking) {
-                        item {
-                            ThinkingBubble()
-                        }
-                    }
 
-                    chatError?.let { error ->
-                        item(key = "chat-error-${error.requestId}-${error.runId}") {
-                            ChatErrorRecoveryCard(
-                                error = error,
-                                onPrimary = {
-                                    when (error.primaryAction()) {
-                                        ChatErrorPrimaryAction.RETRY ->
-                                            viewModel.retryAfterChatError(context)
-                                        ChatErrorPrimaryAction.EDIT_MESSAGE -> {
-                                            // Edit the exact message the error is about;
-                                            // fall back to the last user message only if
-                                            // the requestId no longer resolves to one.
-                                            val target = history.firstOrNull {
-                                                it.id == error.requestId &&
-                                                    it.sender == ChatMessage.Sender.USER
-                                            } ?: history.lastOrNull {
-                                                it.sender == ChatMessage.Sender.USER
-                                            }
-                                            target?.let { startEditingMessage(it) }
-                                            viewModel.dismissChatError()
-                                        }
-                                        ChatErrorPrimaryAction.OPEN_SETTINGS -> {
-                                            viewModel.dismissChatError()
-                                            onOpenSettings()
-                                        }
-                                        else -> viewModel.dismissChatError()
-                                    }
+                            Text(
+                                text = when {
+                                    isMutedDeafened -> "Muted"
+                                    isReplying -> "Speaking"
+                                    isThinking -> "Thinking..."
+                                    micLevel > 0.04f -> "Hearing you, Sir"
+                                    backupVoiceActive || liveActive -> "Listening, Sir"
+                                    else -> "Ready, Sir"
                                 },
-                                onDismiss = { viewModel.dismissChatError() }
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextSecondary
                             )
+                        }
+                    }
+                } else {
+                    // Optional background text log view when user toggles the chat icon
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(top = 16.dp, bottom = 16.dp)
+                    ) {
+                        items(history) { msg ->
+                            ChatBubble(
+                                message = msg,
+                                viewModel = viewModel,
+                                context = context,
+                                onEditRequested = { startEditingMessage(it) }
+                            )
+                        }
+                        if (visibleAgentState is AgentState.Thinking) {
+                            item { ThinkingBubble() }
+                        }
+                        chatError?.let { error ->
+                            item(key = "chat-error-${error.requestId}-${error.runId}") {
+                                ChatErrorRecoveryCard(
+                                    error = error,
+                                    onPrimary = {
+                                        when (error.primaryAction()) {
+                                            ChatErrorPrimaryAction.RETRY ->
+                                                viewModel.retryAfterChatError(context)
+                                            ChatErrorPrimaryAction.OPEN_SETTINGS -> {
+                                                viewModel.dismissChatError()
+                                                onOpenSettings()
+                                            }
+                                            else -> viewModel.dismissChatError()
+                                        }
+                                    },
+                                    onDismiss = { viewModel.dismissChatError() }
+                                )
+                            }
                         }
                     }
                 }
@@ -723,128 +563,60 @@ fun ChatScreen(
                             )
                         }
                     }
-                    if (voiceError != null) {
-                        Text(
-                            text = voiceError.orEmpty(),
-                            fontSize = 11.sp,
-                            color = AccentRed,
-                            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-                        )
-                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Floating Orb for Speech
-                        FloatingOrb(
-                            isListening = isListening,
-                            agentState = visibleAgentState,
-                            onClick = {
-                                if (isListening) {
-                                    // True cancel: no final result will be delivered for this
-                                    // session, so whatever partial transcript we already have is
-                                    // handed back to the input field instead of being lost.
-                                    speechRecognizer.cancel()
-                                    isListening = false
-                                    mergeDictatedText(transcriptionText)
-                                    transcriptionText = ""
-                                } else {
-                                    val audioPerm = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    )
-                                    if (audioPerm == PackageManager.PERMISSION_GRANTED) {
-                                        isListening = true
-                                        voiceError = null
-                                        transcriptionText = ""
-                                        speechRecognizer.startListening(
-                                            onResult = { text ->
-                                                isListening = false
-                                                mergeDictatedText(text)
-                                                transcriptionText = ""
-                                            },
-                                            onPartialResult = { partial ->
-                                                transcriptionText = partial
-                                            },
-                                            onError = { err ->
-                                                isListening = false
-                                                mergeDictatedText(transcriptionText)
-                                                transcriptionText = ""
-                                                voiceError = err
-                                            }
-                                        )
-                                    } else {
-                                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }
-                            }
-                        )
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        // Text Input Field / Voice Waveform Area
+                        // Text Input Field ("Ask Matrix")
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 56.dp, max = 120.dp)
-                                .clip(RoundedCornerShape(28.dp))
+                                .heightIn(min = 50.dp, max = 110.dp)
+                                .clip(RoundedCornerShape(26.dp))
                                 .background(CardBackground)
-                                .border(1.dp, BorderColor, RoundedCornerShape(28.dp))
+                                .border(1.dp, BorderColor, RoundedCornerShape(26.dp))
                                 .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            if (isListening) {
-                                VoiceWaveform(
-                                    text = transcriptionText,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(vertical = 12.dp)
-                                )
-                            } else {
-                                TextField(
-                                    value = inputQuery,
-                                    onValueChange = { inputQuery = it; voiceError = null },
-                                    placeholder = { Text("At your command, Sir (Matrix / Mat)...", color = TextSecondary, fontSize = 14.sp) },
-                                    colors = TextFieldDefaults.colors(
-                                        focusedContainerColor = Color.Transparent,
-                                        unfocusedContainerColor = Color.Transparent,
-                                        disabledContainerColor = Color.Transparent,
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                        focusedTextColor = TextPrimary,
-                                        unfocusedTextColor = TextPrimary
-                                    ),
-                                    singleLine = false,
-                                    maxLines = 4,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                    keyboardActions = KeyboardActions(onSend = { submitInput() }),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
+                            TextField(
+                                value = inputQuery,
+                                onValueChange = { inputQuery = it },
+                                placeholder = { Text("Ask Matrix", color = TextSecondary, fontSize = 14.sp) },
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary
+                                ),
+                                singleLine = false,
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { submitInput() }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
 
-                        AnimatedVisibility(
-                            visible = !isListening && inputQuery.isNotBlank(),
-                            enter = fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.8f),
-                            exit = fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.8f)
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        // Only Send button (sphere handles mute/unmute; notification handles Quit)
+                        val canSend = inputQuery.isNotBlank()
+                        IconButton(
+                            onClick = { submitInput() },
+                            enabled = canSend,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(if (canSend) TextPrimary else CardBackground)
+                                .border(1.dp, if (canSend) TextPrimary else BorderColor, CircleShape)
                         ) {
-                            Row {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                IconButton(
-                                    onClick = { submitInput() },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(TextPrimary)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Send,
-                                        contentDescription = "Send",
-                                        tint = DarkBackground
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send",
+                                tint = if (canSend) DarkBackground else TextSecondary
+                            )
                         }
                     }
                 }

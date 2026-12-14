@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -93,47 +94,58 @@ fun SplashScreen(onNavigateNext: () -> Unit) {
                 .alpha(alpha.value)
                 .scale(scale.value)
         ) {
-            // Halo glow behind the bot logo
+            // Minimal monochrome 3D sphere (no robot icon)
             Box(
                 modifier = Modifier
-                    .size(150.dp)
+                    .size(148.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                TextPrimary.copy(alpha = 0.08f),
+                                TextPrimary.copy(alpha = 0.14f),
                                 Color.Transparent
                             )
                         )
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.bot),
-                    contentDescription = "Mobile Matrix Logo",
-                    modifier = Modifier.size(120.dp)
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    TextPrimary,
+                                    TextSecondary.copy(alpha = 0.55f),
+                                    DarkBackground
+                                ),
+                                center = Offset(64f, 56f),
+                                radius = 190f
+                            )
+                        )
                 )
             }
 
             Spacer(modifier = Modifier.height(28.dp))
 
             Text(
-                text = "MOBILE MATRIX",
+                text = "MATRIX",
                 fontSize = 30.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
-                color = AccentNeonGreen,
-                letterSpacing = 5.sp
+                color = TextPrimary,
+                letterSpacing = 6.sp
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Matrix / Mat • At your service, Sir",
+                text = "At your service, Sir",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 fontFamily = FontFamily.SansSerif,
-                color = AccentCyan,
+                color = TextSecondary,
                 letterSpacing = 1.sp
             )
 
